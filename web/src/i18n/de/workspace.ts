@@ -402,4 +402,5 @@ export const workspace: Record<string, string> = {
   'Export original audio for {title}': 'Original-Audio für {title} exportieren',
   'Select a recording to export audio': 'Aufnahme auswählen, um Audio zu exportieren',
   'Export audio': 'Audio exportieren',
+  'Your own local or HTTPS OpenAI-compatible speech endpoint.': 'Dein eigener lokaler oder HTTPS-OpenAI-kompatibler Sprach-Endpunkt.',
 }
