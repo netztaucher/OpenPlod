@@ -247,6 +247,16 @@ export function Dashboard() {
       if (ticket === revision.current) setLoading(false);
     }
   };
+  const trash = async (row: Recording) => {
+    try {
+      await api.trashRecording(row.id);
+      setRecordings((current) => current.filter((item) => item.id !== row.id));
+      if (selected === row.id) setSelected("");
+      window.dispatchEvent(new Event("plaud:sync-complete"));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
   const restore = async (id: string) => {
     try {
       await api.restoreRecording(id);
@@ -602,6 +612,13 @@ export function Dashboard() {
                             >
                               <MessageSquare />{t("Ask AI")}
                             </DropdownMenu.Item>
+                            <DropdownMenu.Separator />
+                            <DropdownMenu.Item
+                              className="destructive"
+                              onSelect={() => void trash(row)}
+                            >
+                              <Trash2 />{t("Move to Trash")}
+                            </DropdownMenu.Item>
                           </DropdownMenu.Content>
                         </DropdownMenu.Portal>
                       </DropdownMenu.Root>
@@ -617,6 +634,8 @@ export function Dashboard() {
                     <CollectionContextSubmenu {...collectionMenu(row)} />
                     <ContextMenu.Item onSelect={() => navigate(`/recording/${row.id}`)}><Pencil />{t("Edit recording")}</ContextMenu.Item>
                     <ContextMenu.Item onSelect={() => navigate(`/ai?recording=${row.id}`)}><MessageSquare />{t("Ask AI")}</ContextMenu.Item>
+                    <ContextMenu.Separator />
+                    <ContextMenu.Item className="destructive" onSelect={() => void trash(row)}><Trash2 />{t("Move to Trash")}</ContextMenu.Item>
                   </ContextMenu.Content>
                 </ContextMenu.Portal>
                 </ContextMenu.Root>

@@ -364,4 +364,6 @@ export const workspace: Record<string, string> = {
   'Resize panel': 'Bereich skalieren',
   'Resize folders panel': 'Ordnerbereich skalieren',
   'Resize notes list': 'Notizliste skalieren',
+  'Collapse sidebar': 'Seitenleiste einklappen',
+  'Expand sidebar': 'Seitenleiste ausklappen',
 }
