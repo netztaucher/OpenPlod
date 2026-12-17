@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Bell,
@@ -40,6 +40,8 @@ import { useTheme } from "@/hooks/useTheme";
 import { buildInfo, buildLabel } from "@/lib/build-info";
 import { knowledgeApi, type RecordingCollection } from "@/lib/knowledge";
 import { COLLECTIONS_EVENT } from "./RecordingCollections";
+import { ResizeHandle } from "./ResizeHandle";
+import { useResizableWidth } from "@/hooks/useResizableWidth";
 import { t } from "@/i18n";
 
 // Functions, not constants, so the labels follow the current language.
@@ -71,6 +73,7 @@ export function Layout() {
   const activeCollection = libraryParams?.get("collection") ?? null;
   const libraryView = libraryParams ? libraryParams.get("view") ?? (activeCollection ? "collection" : null) : null;
   const [collections, setCollections] = useState<RecordingCollection[]>([]);
+  const sidebarPane = useResizableWidth("sidebar", 230, 170, 420);
   useEffect(() => {
     let disposed = false;
     const load = () => knowledgeApi.collections().then(rows => { if (!disposed) setCollections(rows); }).catch(() => {});
@@ -149,7 +152,10 @@ export function Layout() {
     <TooltipProvider>
       {!captureMode && <OnboardingGate />}
       <div className="app-shell">
-        <aside className="desktop-sidebar">
+        <aside
+          className="desktop-sidebar"
+          style={{ "--sidebar-width": `${sidebarPane.width}px` } as CSSProperties}
+        >
           <div className="sidebar-brand">
             <Brand />
           </div>
@@ -257,6 +263,14 @@ export function Layout() {
               <ChevronRight />
             </NavLink>
           </div>
+          <ResizeHandle
+            width={sidebarPane.width}
+            onChange={sidebarPane.setWidth}
+            onReset={sidebarPane.reset}
+            min={sidebarPane.min}
+            max={sidebarPane.max}
+            label={t("Resize sidebar")}
+          />
         </aside>
 
         <div className="app-content">
