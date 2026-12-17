@@ -451,4 +451,8 @@ export const workspace: Record<string, string> = {
   'New subfolder in "{name}"': 'Neuer Unterordner in „{name}“',
   'Expand folder': 'Ordner aufklappen',
   'Collapse folder': 'Ordner zuklappen',
+  'Expand all folders': 'Alle Ordner aufklappen',
+  'Collapse all folders': 'Alle Ordner zuklappen',
+  'Expand section': 'Bereich aufklappen',
+  'Collapse section': 'Bereich zuklappen',
 }
