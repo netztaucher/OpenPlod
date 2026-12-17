@@ -398,4 +398,8 @@ export const workspace: Record<string, string> = {
   'General-purpose instruction/chat models (for example Qwen, Gemma, Llama, Mistral, Claude, or GPT). Locally, 7B+ models handle long transcripts much more reliably than 1B–4B models.': 'Allgemeine Chat-/Instruktionsmodelle (z. B. Qwen, Gemma, Llama, Mistral, Claude oder GPT). Lokal verarbeiten Modelle ab 7B lange Transkripte deutlich zuverlässiger als 1B–4B-Modelle.',
   'Not suitable:': 'Nicht geeignet:',
   'Embedding models (embed, bge), rerankers (rerank), and OCR-only models cannot generate summaries or chat replies. Code-specialized models work, but general chat models usually write clearer summaries.': 'Embedding-Modelle (embed, bge), Reranker (rerank) und reine OCR-Modelle können keine Zusammenfassungen oder Chat-Antworten erzeugen. Code-Modelle funktionieren zwar, aber allgemeine Chat-Modelle liefern meist klarere Zusammenfassungen.',
+  'Audio export failed.': 'Audio-Export fehlgeschlagen.',
+  'Export original audio for {title}': 'Original-Audio für {title} exportieren',
+  'Select a recording to export audio': 'Aufnahme auswählen, um Audio zu exportieren',
+  'Export audio': 'Audio exportieren',
 }

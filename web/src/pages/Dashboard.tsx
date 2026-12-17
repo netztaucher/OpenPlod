@@ -16,6 +16,7 @@ import {
 import {
   AlertCircle,
   Bluetooth,
+  Download,
   FileAudio,
   LayoutGrid,
   List,
@@ -47,6 +48,8 @@ import { ResizeHandle } from "@/components/ResizeHandle";
 import { useResizableWidth } from "@/hooks/useResizableWidth";
 import { Button } from "@/components/ui/button";
 import { api, type Recording } from "@/lib/api";
+import { exportOriginalAudio } from "@/lib/document-export";
+import { apiUrl } from "@/lib/runtime";
 import { formatDuration } from "@/lib/utils";
 import { formatDate, t, tn } from "@/i18n";
 import { BatchTranscribe } from '@/components/BatchTranscribe'
@@ -220,8 +223,22 @@ export function Dashboard() {
         ),
     [recordings, source, starred, status, search, sort],
   );
-  const activeId =
-    filtered.find((row) => row.id === selected)?.id || filtered[0]?.id;
+  const activeRecording =
+    filtered.find((row) => row.id === selected) || filtered[0] || null;
+  const activeId = activeRecording?.id;
+  const [exportingId, setExportingId] = useState<string | null>(null);
+  const exportAudioRow = async (row: Recording) => {
+    if (exportingId) return;
+    setExportingId(row.id);
+    setError("");
+    try {
+      await exportOriginalAudio(row, apiUrl(`/recordings/${row.id}/audio`));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t("Audio export failed."));
+    } finally {
+      setExportingId(null);
+    }
+  };
   const choose = (id: string) => {
     setSelected(id);
     if (window.matchMedia("(max-width: 1100px)").matches)
@@ -384,6 +401,23 @@ export function Dashboard() {
                   <span>{label}</span>
                 </button>
               ))}
+              {retention === "active" && (
+                <button
+                  type="button"
+                  className="studio-control"
+                  disabled={!activeRecording || Boolean(exportingId)}
+                  onClick={() => activeRecording && void exportAudioRow(activeRecording)}
+                  title={
+                    activeRecording
+                      ? t("Export original audio for {title}", { title: activeRecording.title })
+                      : t("Select a recording to export audio")
+                  }
+                  aria-label={t("Export audio")}
+                >
+                  {exportingId ? <Loader2 className="animate-spin" /> : <Download />}
+                  <span>{t("Export")}</span>
+                </button>
+              )}
             </div>
             <div className="studio-sort-tools">
               <button
@@ -599,6 +633,12 @@ export function Dashboard() {
                             <DropdownMenu.Item onSelect={() => editTags(row)}>
                               <Tags />{t("Edit tags")}
                             </DropdownMenu.Item>
+                            <DropdownMenu.Item
+                              disabled={Boolean(exportingId)}
+                              onSelect={() => void exportAudioRow(row)}
+                            >
+                              <Download />{t("Export audio")}
+                            </DropdownMenu.Item>
                             <CollectionDropdownSubmenu {...collectionMenu(row)} />
                             <DropdownMenu.Item asChild>
                               <Link to={`/recording/${row.id}`}>
@@ -631,6 +671,7 @@ export function Dashboard() {
                     <ContextMenu.Item onSelect={() => choose(row.id)}><Play />{t("Open preview")}</ContextMenu.Item>
                     <ContextMenu.Item onSelect={() => startRename(row)}><Pencil />{t("Rename")}</ContextMenu.Item>
                     <ContextMenu.Item onSelect={() => editTags(row)}><Tags />{t("Edit tags")}</ContextMenu.Item>
+                    <ContextMenu.Item disabled={Boolean(exportingId)} onSelect={() => void exportAudioRow(row)}><Download />{t("Export audio")}</ContextMenu.Item>
                     <CollectionContextSubmenu {...collectionMenu(row)} />
                     <ContextMenu.Item onSelect={() => navigate(`/recording/${row.id}`)}><Pencil />{t("Edit recording")}</ContextMenu.Item>
                     <ContextMenu.Item onSelect={() => navigate(`/ai?recording=${row.id}`)}><MessageSquare />{t("Ask AI")}</ContextMenu.Item>
@@ -640,6 +681,23 @@ export function Dashboard() {
                 </ContextMenu.Portal>
                 </ContextMenu.Root>
               ))}
+              {retention === "active" && (
+                <button
+                  type="button"
+                  className="studio-control"
+                  disabled={!activeRecording || Boolean(exportingId)}
+                  onClick={() => activeRecording && void exportAudioRow(activeRecording)}
+                  title={
+                    activeRecording
+                      ? t("Export original audio for {title}", { title: activeRecording.title })
+                      : t("Select a recording to export audio")
+                  }
+                  aria-label={t("Export audio")}
+                >
+                  {exportingId ? <Loader2 className="animate-spin" /> : <Download />}
+                  <span>{t("Export")}</span>
+                </button>
+              )}
             </div>
           )}
           {more && (
