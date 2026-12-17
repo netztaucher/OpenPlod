@@ -293,6 +293,8 @@ export const workspace: Record<string, string> = {
   'Bookmark current time': 'Aktuelle Position als Lesezeichen speichern',
   'Delete bookmark': 'Lesezeichen löschen',
   'Delete bookmark {label}': 'Lesezeichen {label} löschen',
+  'Recording markers': 'Aufnahme-Marker',
+  'Jump to {time}: {label}': 'Springe zu {time}: {label}',
   'Correct transcript segment': 'Transkriptsegment korrigieren',
   'Correct transcript': 'Transkript korrigieren',
   'Close correction': 'Korrektur schließen',
