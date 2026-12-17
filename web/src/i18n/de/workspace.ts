@@ -295,6 +295,8 @@ export const workspace: Record<string, string> = {
   'Delete bookmark {label}': 'Lesezeichen {label} löschen',
   'Recording markers': 'Aufnahme-Marker',
   'Jump to {time}: {label}': 'Springe zu {time}: {label}',
+  'Rename bookmark': 'Lesezeichen umbenennen',
+  'Play from {time}': 'Ab {time} abspielen',
   'Correct transcript segment': 'Transkriptsegment korrigieren',
   'Correct transcript': 'Transkript korrigieren',
   'Close correction': 'Korrektur schließen',

@@ -297,7 +297,6 @@ export const workspace: Record<string, string> = {
   'Jump to {time}: {label}': 'Aller à {time} : {label}',
   'Rename bookmark': 'Renommer le signet',
   'Play from {time}': 'Lire à partir de {time}',
-  'Double-click to rename': 'Double-cliquer pour renommer',
   'Correct transcript segment': 'Corriger le segment de transcription',
   'Correct transcript': 'Corriger la transcription',
   'Close correction': 'Fermer la correction',
