@@ -448,4 +448,7 @@ export const workspace: Record<string, string> = {
   'Resize column': 'Spalte anpassen',
   'Drag to resize column, double-click to reset': 'Ziehen zum Anpassen, Doppelklick zum Zurücksetzen',
   'Added "{title}" to "{collection}".': '„{title}“ zu „{collection}“ hinzugefügt.',
+  'New subfolder in "{name}"': 'Neuer Unterordner in „{name}“',
+  'Expand folder': 'Ordner aufklappen',
+  'Collapse folder': 'Ordner zuklappen',
 }
