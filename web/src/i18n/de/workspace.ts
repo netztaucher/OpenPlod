@@ -445,4 +445,6 @@ export const workspace: Record<string, string> = {
   'In collection: {names}': 'In Sammlung: {names}',
   'Assigned to a collection': 'Einer Sammlung zugewiesen',
   'Not in a collection': 'Keiner Sammlung zugewiesen',
+  'Resize column': 'Spalte anpassen',
+  'Drag to resize column, double-click to reset': 'Ziehen zum Anpassen, Doppelklick zum Zurücksetzen',
 }
