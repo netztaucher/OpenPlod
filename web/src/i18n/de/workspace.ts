@@ -455,4 +455,5 @@ export const workspace: Record<string, string> = {
   'Collapse all folders': 'Alle Ordner zuklappen',
   'Expand section': 'Bereich aufklappen',
   'Collapse section': 'Bereich zuklappen',
+  'Updates are disabled for this custom local build.': 'Automatische Updates sind für diesen lokalen Custom-Build deaktiviert.',
 }

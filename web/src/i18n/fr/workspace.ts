@@ -455,4 +455,5 @@ export const workspace: Record<string, string> = {
   'Collapse all folders': 'Tout replier',
   'Expand section': 'Déplier la section',
   'Collapse section': 'Replier la section',
+  'Updates are disabled for this custom local build.': 'Les mises à jour sont désactivées pour cette version locale personnalisée.',
 }

@@ -172,10 +172,9 @@ pub fn run() {
       Ok(())
     });
 
-  // REL-07: update checks verify the release signature against the build-time public key.
+  // Auto-updater intentionally disabled on this custom local build so upstream releases never overwrite it.
   #[cfg(desktop)]
   let builder = builder
-    .plugin(tauri_plugin_updater::Builder::new().build())
     .on_window_event(|window, event| {
       if matches!(
         event,
