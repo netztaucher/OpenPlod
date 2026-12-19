@@ -63,3 +63,31 @@ test('an unparseable analysis is still rejected and nothing is saved', async () 
   await expect(analyzer.analyze(recordingId, true)).rejects.toThrow('AI returned an invalid analysis. Nothing was saved.');
   expect((sqlite.query('SELECT analyzed_at AS at FROM transcripts WHERE recording_id=?').get(recordingId) as { at: string }).at).toBe(before.at);
 });
+
+const analyzerAnswering = (content: string) => new RecordingAnalyzer((async () => Response.json({ model: 'm', choices: [{ finish_reason: 'stop', message: { content } }] })) as unknown as typeof fetch);
+
+test('a rejected analysis says why, by structure only and without answer text', async () => {
+  await expect(analyzerAnswering('Here you go:\n```json\n{"summary":{}}\n```').analyze(recordingId, true)).rejects.toThrow('AI returned an invalid analysis. Nothing was saved. (not JSON: 39 characters, starts with text, code fence)');
+  const wrongShape = JSON.stringify({ summary: { overview: 'Secret overview.', keyPoints: [], mood: 'calm' }, extractedTasks: [{ title: 'Send report', context: 'Alice will send the report.', assignee: null }] });
+  const error = await analyzerAnswering(wrongShape).analyze(recordingId, true).then(() => null, (reason: Error) => reason);
+  expect(error!.message).toStartWith('AI returned an invalid analysis. Nothing was saved. (schema: ');
+  expect(error!.message).toContain('unrecognized_keys at summary [mood]');
+  expect(error!.message).toContain('at extractedTasks.#.assignee');
+  expect(error!.message).not.toContain('Secret overview');
+});
+
+test('the analysis schema is offered to the provider as JSON Schema', async () => {
+  put('aiConfig', JSON.stringify({ analysisProvider: 'custom', analysisModel: 'local-model', customBaseUrl: 'http://127.0.0.1:8080/v1' }));
+  let format: any;
+  const analyzer = new RecordingAnalyzer((async (_url: string, init: RequestInit) => {
+    format = JSON.parse(String(init.body)).response_format;
+    return Response.json({ model: 'local-model', choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ summary: { overview: 'Report due.', keyPoints: [] }, extractedTasks: [] }) } }] });
+  }) as unknown as typeof fetch);
+  try { await analyzer.analyze(recordingId, true); } finally { put('aiConfig', JSON.stringify({ analysisProvider: 'openai' })); }
+  expect(format.type).toBe('json_schema');
+  expect(format.json_schema.name).toBe('recording_analysis');
+  expect(format.json_schema.schema.$schema).toBeUndefined();
+  expect(format.json_schema.schema.required).toEqual(['summary', 'extractedTasks']);
+  expect(format.json_schema.schema.properties.extractedTasks.items.required).toEqual(['title', 'context']);
+  expect(format.json_schema.schema.properties.extractedTasks.items.additionalProperties).toBe(false);
+});

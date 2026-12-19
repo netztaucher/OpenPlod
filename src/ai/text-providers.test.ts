@@ -148,3 +148,24 @@ test('recording chat reads keys from shared AI settings, not a private Mistral l
   expect(auth).toBe('Bearer shared-openai-key'); expect(answer).toMatchObject({ provider: 'openai', fallbackFrom: [] }); expect(answer.completedAt).toBeString();
   db.close();
 });
+
+test('custom endpoint sends a caller-supplied JSON Schema and asks again without it when the endpoint rejects it', async () => {
+  const selection = textSelection(database({ chatProvider: 'custom', chatModel: 'my-model', customBaseUrl: 'http://127.0.0.1:8080/v1' }), 'chat');
+  const jsonSchema = { name: 'answer', schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false } };
+  const accepted: unknown[] = [];
+  const result = await completeText(selection, [{ role: 'user', content: 'hi' }], { json: true, jsonSchema }, async (_url, init) => { accepted.push(JSON.parse(String(init.body)).response_format); return openAiReply('{"ok":true}'); });
+  expect(accepted).toEqual([{ type: 'json_schema', json_schema: jsonSchema }]);
+  expect(result.text).toBe('{"ok":true}');
+
+  const rejected: unknown[] = [];
+  const fallback = await completeText(selection, [{ role: 'user', content: 'hi' }], { json: true, jsonSchema }, async (_url, init) => {
+    const format = JSON.parse(String(init.body)).response_format; rejected.push(format);
+    return format ? new Response('{"error":"unsupported response_format"}', { status: 400 }) : openAiReply('{"ok":true}');
+  });
+  expect(rejected).toEqual([{ type: 'json_schema', json_schema: jsonSchema }, undefined]);
+  expect(fallback.text).toBe('{"ok":true}');
+
+  let calls = 0;
+  await expect(completeText(selection, [{ role: 'user', content: 'hi' }], { json: true, jsonSchema }, async () => { calls++; return new Response('nope', { status: 401 }); })).rejects.toThrow('HTTP 401');
+  expect(calls).toBe(1);
+});

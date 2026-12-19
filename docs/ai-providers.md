@@ -12,7 +12,7 @@ Open Settings > AI providers. Speech-to-text receives audio; summaries, document
 | Summaries, documents, cited chat | Mistral, OpenAI, Anthropic, Gemini, Ollama, a custom OpenAI-compatible endpoint | Complete results required (an incomplete or empty answer is an error). No fabricated fallback response. Input-size bounds are enforced without truncation |
 | Local processing | Whisper.cpp, Ollama, and a custom endpoint on loopback | Install local models first. Ollama uses 127.0.0.1:11434 only, excludes remote/cloud entries, and never downloads models automatically |
 
-Default text models: Mistral `mistral-small-latest`, OpenAI `gpt-4.1-mini`, Anthropic `claude-sonnet-4-5`, Gemini `gemini-2.5-flash`. Ollama and the custom endpoint have no default; choose a model.
+Default text models: Mistral `mistral-small-latest`, OpenAI `gpt-4.1-mini`, Anthropic `claude-sonnet-4-5`, Gemini `gemini-2.5-flash`. Ollama and the custom endpoint have no default; choose a model. For summaries, a custom endpoint receives the analysis schema as `response_format: json_schema` and is asked again without it if it rejects the field; see [Processing Jobs](api.md#processing-jobs).
 
 OpenAI exposes `whisper-1`, `gpt-4o-transcribe`, and `gpt-4o-mini-transcribe`. Only `whisper-1` requests segment timestamps; text-only responses do not generate synthetic timings. AssemblyAI pins `universal-2` rather than accepting a provider-selected model chain. Capability controls describe implemented adapter support, not every capability a provider sells. Provider availability/model access can vary by account.
 
