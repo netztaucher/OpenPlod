@@ -91,3 +91,52 @@ test('the analysis schema is offered to the provider as JSON Schema', async () =
   expect(format.json_schema.schema.properties.extractedTasks.items.required).toEqual(['title', 'context']);
   expect(format.json_schema.schema.properties.extractedTasks.items.additionalProperties).toBe(false);
 });
+
+test('a transcript above the single-request size is analyzed in parts, merged, and never truncated', async () => {
+  const longId = crypto.randomUUID();
+  const lines = Array.from({ length: 2600 }, (_, index) => `Speaker ${index % 2 + 1}: line ${index} of the long planning meeting about the quarterly report.`);
+  const fullText = lines.join('\n');
+  expect(Buffer.byteLength(fullText)).toBeGreaterThan(100_000);
+  sqlite.query("INSERT INTO recordings(id,file_path,original_filename,recording_type,status) VALUES(?,?,?,'meeting','complete')").run(longId, '/missing-long.wav', 'Planning.wav');
+  sqlite.query('INSERT INTO transcripts(id,recording_id,full_text) VALUES(?,?,?)').run(crypto.randomUUID(), longId, fullText);
+  const requests: { name: string; system: string; user: any }[] = [];
+  const analyzer = new RecordingAnalyzer((async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body)), user = JSON.parse(body.messages[1].content);
+    requests.push({ name: body.response_format?.json_schema?.name ?? 'none', system: body.messages[0].content, user });
+    const content = user.parts
+      ? { overview: `Merged ${user.parts.length} parts.`, keyPoints: ['Quarterly report planned'], participants: ['Speaker 1', 'Speaker 2'] }
+      : { summary: { overview: `Part overview ${requests.length}.`, keyPoints: [`Point ${requests.length}`] }, extractedTasks: [
+          { title: `Task ${requests.length}`, context: String(user.transcript).split('\n')[0] },
+          { title: 'Invented', context: 'This sentence is not in the transcript.' },
+        ] };
+    return Response.json({ model: 'gpt-4.1-mini-2025', choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(content) } }], usage: { prompt_tokens: 100, completion_tokens: 10 } });
+  }) as unknown as typeof fetch);
+  try {
+    const result = await analyzer.analyze(longId, true);
+    const partRequests = requests.filter(request => !request.user.parts), merge = requests.filter(request => request.user.parts);
+    expect(partRequests.length).toBeGreaterThan(1);
+    expect(merge).toHaveLength(1);
+    expect(requests[requests.length - 1]).toBe(merge[0]!);
+    expect(partRequests.map(request => request.user.transcript).join('\n')).toBe(fullText);
+    for (const request of partRequests) expect(Buffer.byteLength(request.user.transcript)).toBeLessThanOrEqual(60_000);
+    expect(partRequests[0]!.system).toContain(`part 1 of ${partRequests.length}`);
+    expect(merge[0]!.user.parts).toHaveLength(partRequests.length);
+    expect(JSON.stringify(merge[0]!.user)).not.toContain('line 0 of the long planning meeting');
+    expect(result.summary.overview).toBe(`Merged ${partRequests.length} parts.`);
+    expect(result.extractedTasks).toHaveLength(partRequests.length);
+    expect(result.droppedTasks).toBe(partRequests.length);
+    expect(result.provenance).toMatchObject({ parts: partRequests.length, droppedTasks: partRequests.length, usage: { prompt_tokens: 100 * requests.length, completion_tokens: 10 * requests.length } });
+    expect((await analyzer.analyze(longId)).provenance!.parts).toBe(partRequests.length);
+  } finally { sqlite.query('DELETE FROM recordings WHERE id=?').run(longId); }
+});
+
+test('a transcript above the hard limit is refused before anything is sent', async () => {
+  const hugeId = crypto.randomUUID();
+  sqlite.query("INSERT INTO recordings(id,file_path,original_filename,recording_type,status) VALUES(?,?,?,'meeting','complete')").run(hugeId, '/missing-huge.wav', 'Huge.wav');
+  sqlite.query('INSERT INTO transcripts(id,recording_id,full_text) VALUES(?,?,?)').run(crypto.randomUUID(), hugeId, 'word '.repeat(420_000));
+  let calls = 0;
+  try {
+    await expect(new RecordingAnalyzer((async () => { calls++; return Response.json({}); }) as unknown as typeof fetch).analyze(hugeId, true)).rejects.toThrow('Transcript exceeds the 2000 KB analysis limit. Nothing was truncated or sent.');
+    expect(calls).toBe(0);
+  } finally { sqlite.query('DELETE FROM recordings WHERE id=?').run(hugeId); }
+});
