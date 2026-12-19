@@ -328,7 +328,9 @@ Success is `201 { plan, replayed: false, job }`. **Idempotency:** an `Idempotenc
 
 `POST /api/recordings/:id/reprocess` uses the same submission path: its JSON body holds the `transcription*` overrides plus an optional `confirmCost`, it accepts the `Idempotency-Key` header, and it returns `{ message, data: { jobId, state, replayed } }` or the same error codes. It does not require `confirm` or `acceptCloudProvider`; the desktop dialog discloses the provider instead.
 
-**Analysis jobs.** `POST /api/recordings/:id/analyze` runs through the queue as an `analyze-recording` job (priority 5, `provider` = analysis provider), so it is listed and cancellable here. The request waits up to two minutes and then answers `202 { jobId, state }`. Auto-summary after transcription still runs inside the `process-recording` job.
+**Analysis jobs.** `POST /api/recordings/:id/analyze` runs through the queue as an `analyze-recording` job (priority 5, `provider` = analysis provider), so it is listed and cancellable here. The request waits up to two minutes and then answers `202 { jobId, state }`. A recording that already has a summary returns the saved one without a new job; `POST /api/recordings/:id/analyze?force=true` analyzes again and replaces it, and earlier results stay in the analysis history. Auto-summary after transcription still runs inside the `process-recording` job.
+
+**Language.** The summary, key points, participants, topics and task titles are written in the language spoken in the transcript; the prompt states this explicitly because local models otherwise answer in English.
 
 **Task evidence.** Every extracted task must quote the transcript verbatim in `context`. A task whose quote is not found in the transcript is dropped; the summary and the remaining tasks are saved. The response carries `droppedTasks` (a count, `0` when nothing was filtered) and repeats it as `provenance.droppedTasks`. An answer that is not valid JSON for the analysis schema is still rejected and nothing is saved; the error says why by structure only, for example `(not JSON: 3450 characters, starts with "{")` or `(schema: unrecognized_keys at summary [mood])`, never with answer or transcript text.
 
@@ -906,7 +908,7 @@ Unencrypted archives drop the provider keys that are encrypted at rest (Mistral,
 | POST | `/api/recordings/:id/transcript/translate/save` | `{ text, targetLanguage, sourceHash }`; stored as a `translation:<lang>` version, never promoted over the original |
 | GET/POST/PATCH/DELETE | `/api/recordings/custom-actions[/:actionId]` | Saved reusable AI instructions |
 | POST | `/api/recordings/:id/transcript/custom-actions/:actionId` | Run one against the current transcript; returns a preview only |
-| POST | `/api/recordings/:id/analyze` | Summary and tasks; see [Processing Jobs](#processing-jobs) |
+| POST | `/api/recordings/:id/analyze` | Summary and tasks; `?force=true` analyzes again; see [Processing Jobs](#processing-jobs) |
 | POST | `/api/recordings/:id/reprocess` | Transcribe again; see [Processing Jobs](#processing-jobs) and [Cost confirmation](#cost-confirmation) |
 | POST | `/api/recordings/:id/forward` | Forward to OpenWhistle (`202 { runId }`) when configured |
 | POST/GET | `/api/recordings/batch/estimate`, `/batch`, `/batch/:batchId`, `/batch/:batchId/cancel` | See [Batch transcription](#batch-transcription) and [Batch document generation](#batch-document-generation) |

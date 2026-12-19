@@ -1086,7 +1086,8 @@ app.post('/:id/analyze', async (c) => {
   try {
     const { recordingAnalyzer } = await import('../analysis/analyzer');
     const cached = sqlite.query("SELECT t.summary FROM transcripts t JOIN recordings r ON r.id=t.recording_id WHERE t.recording_id=? AND r.retention_state='active' AND t.summary IS NOT NULL AND t.analyzed_at IS NOT NULL").get(id);
-    if (cached) return c.json({ success: true, data: await recordingAnalyzer.analyze(id) });
+    // `?force=true` analyzes again and replaces the saved summary; earlier results stay in the analysis history.
+    if (cached && c.req.query('force') !== 'true') return c.json({ success: true, data: await recordingAnalyzer.analyze(id) });
     if (!sqlite.query("SELECT 1 FROM transcripts t JOIN recordings r ON r.id=t.recording_id WHERE t.recording_id=? AND r.retention_state='active'").get(id))
       return c.json({ success: false, error: 'Active transcript not found.' }, 404);
     const job = await jobQueue.add('analyze-recording', { recordingId: id, provider: readAiConfig(sqlite).analysisProvider }, 5);

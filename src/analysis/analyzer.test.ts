@@ -140,3 +140,17 @@ test('a transcript above the hard limit is refused before anything is sent', asy
     expect(calls).toBe(0);
   } finally { sqlite.query('DELETE FROM recordings WHERE id=?').run(hugeId); }
 });
+
+test('the prompt requires the summary in the language of the transcript, for single and merged analyses', async () => {
+  const systems: string[] = [];
+  const analyzer = new RecordingAnalyzer((async (_url: string, init: RequestInit) => {
+    systems.push(JSON.parse(String(init.body)).messages[0].content);
+    return Response.json({ model: 'm', choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ summary: { overview: 'Bericht fällig.', keyPoints: [] }, extractedTasks: [] }) } }] });
+  }) as unknown as typeof fetch);
+  await analyzer.analyze(recordingId, true);
+  expect(systems).toHaveLength(1);
+  expect(systems[0]).toContain('in the same language as the transcript text');
+  expect(systems[0]).toContain('do not answer in English');
+  expect(systems[0]).not.toMatch(/German|French|Spanish/);
+  expect(systems[0]).not.toContain('in its original language');
+});
