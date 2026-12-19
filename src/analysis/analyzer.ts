@@ -11,7 +11,9 @@ const resultSchema = z.object({ summary: summarySchema, extractedTasks: z.array(
 export type RecordingSummary = z.infer<typeof summarySchema>;
 export type ExtractedTask = z.infer<typeof taskSchema>;
 /** `provenance` is null for summaries saved before provenance was recorded (AI-09). */
-export interface AnalysisResult { summary: RecordingSummary; extractedTasks: ExtractedTask[]; analyzedAt: string; provenance?: TextProvenance | null }
+/** `droppedTasks` counts tasks removed because their evidence quote is not verbatim in the transcript. */
+export type AnalysisProvenance = TextProvenance & { droppedTasks?: number };
+export interface AnalysisResult { summary: RecordingSummary; extractedTasks: ExtractedTask[]; analyzedAt: string; provenance?: AnalysisProvenance | null; droppedTasks: number }
 /** Additive, idempotent: the analysis history gains one JSON provenance column. */
 function ensureProvenanceColumn() {
   const columns = sqlite.query('PRAGMA table_info(analyses)').all() as { name: string }[];
@@ -27,7 +29,8 @@ export class RecordingAnalyzer {
     ensureProvenanceColumn();
     if (!force && transcript.summary && transcript.analyzedAt) {
       const saved = sqlite.query('SELECT provenance FROM analyses WHERE recording_id=? AND analyzed_at=? ORDER BY rowid DESC LIMIT 1').get(recordingId, transcript.analyzedAt) as { provenance: string | null } | null;
-      return { summary: transcript.summary as RecordingSummary, extractedTasks: (transcript.extractedTasks as ExtractedTask[]) || [], analyzedAt: transcript.analyzedAt, provenance: saved?.provenance ? JSON.parse(saved.provenance) : null };
+      const provenance: AnalysisProvenance | null = saved?.provenance ? JSON.parse(saved.provenance) : null;
+      return { summary: transcript.summary as RecordingSummary, extractedTasks: (transcript.extractedTasks as ExtractedTask[]) || [], analyzedAt: transcript.analyzedAt, provenance, droppedTasks: provenance?.droppedTasks ?? 0 };
     }
     if (!transcript.fullText.trim()) throw new Error('Transcript is empty.');
     if (Buffer.byteLength(transcript.fullText) > 100000) throw new Error('Transcript exceeds the 100 KB analysis limit. Nothing was truncated or sent.');
@@ -39,8 +42,12 @@ export class RecordingAnalyzer {
     let result: z.infer<typeof resultSchema>;
     try { result = resultSchema.parse(JSON.parse(response.text)); }
     catch { throw new Error('AI returned an invalid analysis. Nothing was saved.'); }
-    if (result.extractedTasks.some(task => !transcript.fullText.includes(task.context))) throw new Error('AI task evidence does not match the transcript. Nothing was saved.');
-    const analyzedAt = new Date().toISOString(), provenance = textProvenance(response), analysisId = crypto.randomUUID();
+    // A task whose evidence is not a verbatim transcript quote cannot be verified. Drop that task and
+    // keep the summary and the verified tasks; the count is reported so the filtering stays visible.
+    const verifiedTasks = result.extractedTasks.filter(task => transcript.fullText.includes(task.context));
+    const droppedTasks = result.extractedTasks.length - verifiedTasks.length;
+    result = { ...result, extractedTasks: verifiedTasks };
+    const analyzedAt = new Date().toISOString(), provenance: AnalysisProvenance = { ...textProvenance(response), droppedTasks }, analysisId = crypto.randomUUID();
     db.transaction(tx => {
       const current = tx.select().from(transcripts).where(eq(transcripts.id, transcript.id)).get();
       const active = tx.select().from(recordings).where(eq(recordings.id, recordingId)).get();
@@ -49,7 +56,7 @@ export class RecordingAnalyzer {
       tx.insert(analyses).values({ id: analysisId, recordingId, ...result, analyzedAt }).run();
       sqlite.query('UPDATE analyses SET provenance=? WHERE id=?').run(JSON.stringify(provenance), analysisId);
     });
-    return { ...result, analyzedAt, provenance };
+    return { ...result, analyzedAt, provenance, droppedTasks };
   }
 }
 export const recordingAnalyzer = new RecordingAnalyzer();

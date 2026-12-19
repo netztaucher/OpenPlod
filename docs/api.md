@@ -330,6 +330,8 @@ Success is `201 { plan, replayed: false, job }`. **Idempotency:** an `Idempotenc
 
 **Analysis jobs.** `POST /api/recordings/:id/analyze` runs through the queue as an `analyze-recording` job (priority 5, `provider` = analysis provider), so it is listed and cancellable here. The request waits up to two minutes and then answers `202 { jobId, state }`. Auto-summary after transcription still runs inside the `process-recording` job.
 
+**Task evidence.** Every extracted task must quote the transcript verbatim in `context`. A task whose quote is not found in the transcript is dropped; the summary and the remaining tasks are saved. The response carries `droppedTasks` (a count, `0` when nothing was filtered) and repeats it as `provenance.droppedTasks`. An answer that is not valid JSON for the analysis schema is still rejected and nothing is saved.
+
 **Cancelling.** Cancel stops local work. The job error then says that a submitted provider request may still be billed. For an AssemblyAI job with a known remote id, OpenPlod also asks AssemblyAI to delete that transcript (best effort) and appends the outcome sentence to the job error. Acceptance of that request is not proof that billing stopped. No request is made in local-only mode or without a key; the error says so.
 
 The older `GET /api/jobs`, `POST /api/jobs/:id/cancel`, `POST /api/jobs/:id/resume`, and `PATCH /api/jobs/:id` keep their shape. Job objects there carry `recordingId`, `provider`, an optional `startedAt`, and a trimmed `checkpoint { phase, remoteId, inFlight, progress }` (no chunk payloads). `resume` only restarts a failed or cancelled job whose checkpoint has a remote id or shows nothing in flight.
