@@ -569,12 +569,17 @@ export function Layout() {
         })
         .catch(() => {});
     void load();
+    // Recordings also arrive without this app's own import dialog (sync folder, uploads,
+    // Trash). Refresh when the window regains focus and on every navigation, so the
+    // sidebar count does not stay at the value from app start.
     window.addEventListener("plaud:sync-complete", load);
+    window.addEventListener("focus", load);
     return () => {
       disposed = true;
       window.removeEventListener("plaud:sync-complete", load);
+      window.removeEventListener("focus", load);
     };
-  }, []);
+  }, [location.pathname, location.search]);
 
   useLayoutEffect(() => {
     pageScrollRef.current?.scrollTo({ top: 0 });

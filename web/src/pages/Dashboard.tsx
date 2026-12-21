@@ -197,7 +197,7 @@ export function Dashboard() {
       setDragGhost({ title: row.title, x: e.clientX, y: e.clientY, targetName });
     };
 
-    const onUp = () => {
+    const onUp = (upEvent: PointerEvent) => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
@@ -210,18 +210,7 @@ export function Dashboard() {
         window.setTimeout(() => {
           suppressRowClickRef.current = false;
         }, 0);
-        if (droppedCollectionId) {
-          const targetCol = collections.find((c) => c.id === droppedCollectionId);
-          if (targetCol && !(row.collectionIds ?? []).includes(targetCol.id)) {
-            void toggleCollection(row, targetCol, true);
-            setMergeNotice(
-              t('Added "{title}" to "{collection}".', {
-                title: row.title,
-                collection: targetCol.name,
-              }),
-            );
-          }
-        }
+        if (droppedCollectionId) void dropOnCollection(row, droppedCollectionId, upEvent.altKey);
       }
     };
 
@@ -650,7 +639,7 @@ export function Dashboard() {
     }
   };
   /** Add to or remove from a collection; a stale revision reloads the collections and says so. */
-  const toggleCollection = async (row: Recording, collection: RecordingCollection, member: boolean) => {
+  const toggleCollection = async (row: Recording, collection: RecordingCollection, member: boolean): Promise<boolean> => {
     setError("");
     try {
       if (member) await knowledgeApi.addToCollection(collection.id, [row.id], collection.revision);
@@ -658,11 +647,47 @@ export function Dashboard() {
       setRecordings((current) => current
         .map((item) => item.id === row.id ? { ...item, collectionIds: member ? [...new Set([...(item.collectionIds ?? []), collection.id])] : (item.collectionIds ?? []).filter((id) => id !== collection.id) } : item)
         .filter((item) => !(collectionId === collection.id && !member && item.id === row.id)));
+      return true;
     } catch (e) {
       setError((e as Error).message);
+      return false;
     } finally {
       collectionsChanged();
     }
+  };
+  /**
+   * A recording dropped on a sidebar collection. Inside a collection view the drop moves it
+   * (out of the open collection, into the target); elsewhere, or with Option/Alt held, it is
+   * added. A collection created after this page loaded is fetched first instead of ignored.
+   */
+  const dropOnCollection = async (row: Recording, targetId: string, copy: boolean) => {
+    let list = collections;
+    let target = list.find((c) => c.id === targetId);
+    if (!target) {
+      try {
+        list = await knowledgeApi.collections();
+        setCollections(list);
+        target = list.find((c) => c.id === targetId);
+      } catch { /* reported below */ }
+    }
+    if (!target) {
+      setError(t("This collection is not available. Reload and try again."));
+      return;
+    }
+    const source = !copy && collectionId && collectionId !== target.id ? list.find((c) => c.id === collectionId) : undefined;
+    const already = (row.collectionIds ?? []).includes(target.id);
+    if (already && !source) {
+      setMergeNotice(t('"{title}" is already in "{collection}".', { title: row.title, collection: target.name }));
+      return;
+    }
+    if (!already && !(await toggleCollection(row, target, true))) return;
+    if (source) {
+      if (await toggleCollection(row, source, false)) {
+        setMergeNotice(t('Moved "{title}" to "{collection}".', { title: row.title, collection: target.name }));
+      }
+      return;
+    }
+    setMergeNotice(t('Added "{title}" to "{collection}".', { title: row.title, collection: target.name }));
   };
   const deleteCollection = async (collection: RecordingCollection) => {
     if (!window.confirm(t('Delete the collection "{name}"? Its recordings are kept.', { name: collection.name }))) return;

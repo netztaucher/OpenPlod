@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Sidebar recording count stayed at its value from app start.** It refreshed only after an
+  import from the app's own Plaud dialog, so recordings from the sync folder, uploads and Trash
+  changes were missing. It now also refreshes on navigation and when the window regains focus.
+- **Dragging a recording onto a collection did nothing visible.** Inside a collection view the
+  drop now moves the recording (out of the open collection, into the target); elsewhere, or with
+  Option/Alt held, it adds it as before. A drop on a collection that is already a member says so,
+  and a collection created after the list loaded is fetched instead of being ignored.
+
 ## 1.1.0 - 2026-11-15
 
 Performance and housekeeping (1.1.0 Sprint 1). See the [sprint plan and outcome](docs/sprint-1.1.0-1.md).
