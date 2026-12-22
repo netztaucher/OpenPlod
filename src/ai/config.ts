@@ -69,6 +69,11 @@ export const aiConfigSchema = z.object({
   chatFallback: z.array(fallbackEntry).max(3).default([]),
   /** Base URL of a restricted OpenAI-compatible endpoint (provider `custom`), or ''. */
   customBaseUrl: z.string().trim().max(300).refine(value => { if (!value) return true; try { customEndpoint(value); return true; } catch { return false; } }, 'Invalid custom endpoint URL.').default(''),
+  /**
+   * Base URL of a separate OpenAI-compatible speech endpoint for transcription, or '' to use
+   * `customBaseUrl` for speech too. Lets text go to one server and audio to another.
+   */
+  customSpeechBaseUrl: z.string().trim().max(300).refine(value => { if (!value) return true; try { customEndpoint(value); return true; } catch { return false; } }, 'Invalid custom endpoint URL.').default(''),
   /** Monthly cloud budget in USD, compared against OpenPlod's own estimates. Providers do not enforce it. */
   monthlyBudgetUsd: usd,
   /** Ask before any single job whose estimate exceeds this many USD. */
@@ -101,14 +106,27 @@ export function credential(database: Database, provider: string): string | undef
   // A custom endpoint never inherits an environment variable: its key goes only where the user typed it.
   return values[`${provider}ApiKey`] || (provider === 'custom' ? undefined : process.env[`${provider.toUpperCase()}_API_KEY`]);
 }
-/** Whether a provider keeps data on this computer. A custom endpoint is cloud unless it is loopback. */
-export function isLocalProvider(config: Pick<AiConfig, 'customBaseUrl'>, provider: string): boolean {
+type CustomUrls = Pick<AiConfig, 'customBaseUrl'> & Partial<Pick<AiConfig, 'customSpeechBaseUrl'>>;
+/** The custom endpoint transcription uses: the separate speech endpoint when set, else the shared one. */
+export const customSpeechUrl = (config: CustomUrls): string => config.customSpeechBaseUrl || config.customBaseUrl;
+/**
+ * Credentials for the custom speech engine. The shared endpoint's key is sent only to the shared
+ * endpoint; a separate speech endpoint gets none.
+ */
+export const speechEndpoint = (config: CustomUrls, sharedKey?: string): { customBaseUrl: string; customApiKey?: string } =>
+  config.customSpeechBaseUrl ? { customBaseUrl: config.customSpeechBaseUrl } : { customBaseUrl: config.customBaseUrl, customApiKey: sharedKey };
+/**
+ * Whether a provider keeps data on this computer. A custom endpoint is cloud unless it is loopback.
+ * `kind` picks which custom endpoint is meant: text tasks use `customBaseUrl`, speech may use its own.
+ */
+export function isLocalProvider(config: CustomUrls, provider: string, kind: 'text' | 'speech' = 'text'): boolean {
   if (provider === 'whisper' || provider === 'ollama') return true;
-  if (provider !== 'custom' || !config.customBaseUrl) return false;
-  try { return customEndpoint(config.customBaseUrl).loopback; } catch { return false; }
+  const url = kind === 'speech' ? customSpeechUrl(config) : config.customBaseUrl;
+  if (provider !== 'custom' || !url) return false;
+  try { return customEndpoint(url).loopback; } catch { return false; }
 }
-export function assertPrivacy(config: Pick<AiConfig, 'privacyMode' | 'customBaseUrl'>, provider: string): void {
-  if (config.privacyMode === 'local-only' && !isLocalProvider(config, provider))
+export function assertPrivacy(config: Pick<AiConfig, 'privacyMode'> & CustomUrls, provider: string, kind: 'text' | 'speech' = 'text'): void {
+  if (config.privacyMode === 'local-only' && !isLocalProvider(config, provider, kind))
     throw new Error('Local-only mode blocks this provider. Change AI settings before sending data.');
 }
 export const textModels: Record<TextProvider, string> = {

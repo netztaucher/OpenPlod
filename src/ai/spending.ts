@@ -67,7 +67,7 @@ export function estimateTranscription(config: AiConfig, input: { durationSeconds
   const chain = [...new Set([config.transcriptionEngine, ...config.transcriptionFallback])] as SpeechProvider[];
   const primary = chain[0], duration = input.durationSeconds && input.durationSeconds > 0 ? input.durationSeconds : null;
   const base = { currency: 'USD' as const, label: PRICE_LABEL, pricesAsOf: PRICES_AS_OF, durationSeconds: duration, provider: primary, model: input.model ?? (config.transcriptionModel || null) };
-  const cloud = chain.filter(provider => !isLocalProvider(config, provider));
+  const cloud = chain.filter(provider => !isLocalProvider(config, provider, 'speech'));
   if (!cloud.length) return { ...base, usd: 0, billedSeconds: duration, local: true, unknownReason: null };
   if (duration === null) return { ...base, usd: null, billedSeconds: null, local: false, unknownReason: 'The recording duration is unknown.' };
   let usd = 0, billed = duration;

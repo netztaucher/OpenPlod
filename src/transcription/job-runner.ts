@@ -30,7 +30,7 @@ export async function runTranscription(database: Database, router: Transcription
   let fileBytes = stored.fileBytes;
   try { const size = Bun.file(run.filePath).size; if (size > 0) fileBytes = size; } catch { /* keep the stored size */ }
   const maxBytes = speechCapabilities[provider].maxBytes, tooLarge = maxBytes !== null && fileBytes !== null && fileBytes > maxBytes;
-  const chainLocal = [provider, ...config.transcriptionFallback].every(name => isLocalProvider(config, name));
+  const chainLocal = [provider, ...config.transcriptionFallback].every(name => isLocalProvider(config, name, 'speech'));
   const resumedPlan = checkpoint?.chunks?.plan.at(-1);
   let duration = resumedPlan ? resumedPlan.start + resumedPlan.duration : stored.durationSeconds;
   const needsDuration = tooLarge || config.transcriptionChunkAboveMinutes > 0 || (!chainLocal && (config.monthlyBudgetUsd !== null || config.confirmAboveUsd !== null));
@@ -56,7 +56,7 @@ export async function runTranscription(database: Database, router: Transcription
     else if (plan && timestampGranularity(provider, options.model, options.diarize) === 'none') result = transcriptionFailure('router', `${speechCapabilities[provider].label}${options.model ? ` ${options.model}` : ''} returns no timestamps, so a long recording cannot be split and merged without duplicating speech. Choose a model with segment timestamps. Nothing was sent.`);
     else if (plan) {
       const single = router.primaryOnly();
-      result = await transcribeChunks((path, opts) => single.transcribeFile(path, opts), run.filePath, plan, duration!, { ...options, signal, checkpoint, save, local: isLocalProvider(config, provider), provider }, splitter);
+      result = await transcribeChunks((path, opts) => single.transcribeFile(path, opts), run.filePath, plan, duration!, { ...options, signal, checkpoint, save, local: isLocalProvider(config, provider, 'speech'), provider }, splitter);
     } else {
       result = await router.transcribeFile(run.filePath, { ...options, signal, checkpoint, onCheckpoint: next => save({ ...next, inFlight: !chainLocal }) });
     }

@@ -47,7 +47,7 @@ export function planTranscription(database: Database, recordingId: string, reque
   try {
     config = aiConfigSchema.parse({ ...readAiConfig(database), ...overrides });
     const resolved = validateEffective(database, config);
-    assertPrivacy(readAiConfig(database), resolved.config.transcriptionEngine);
+    assertPrivacy(readAiConfig(database), resolved.config.transcriptionEngine, 'speech');
     engine = resolved.config.transcriptionEngine; model = resolved.config.transcriptionModel || null; profile = resolved.profile?.name ?? null;
   } catch (error) {
     const known = error instanceof Error && /profile|does not (support|accept)|Unsupported|Local-only/.test(error.message);

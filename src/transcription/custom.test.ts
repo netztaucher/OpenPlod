@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { CustomSpeechEngine } from './custom';
 import { TranscriptionRouter } from './router';
+import { assertPrivacy, isLocalProvider, speechEndpoint } from '../ai/config';
 
 describe('CustomSpeechEngine (OpenAI-compatible transcription)', () => {
   test('transcribes audio with verbose_json and preserves segment timestamps', async () => {
@@ -94,5 +95,17 @@ describe('CustomSpeechEngine (OpenAI-compatible transcription)', () => {
     const blocked = await remoteRouter.transcribeBuffer(Buffer.from('wav'), 'audio/wav', { model: 'whisper-1' });
     expect(blocked.success).toBe(false);
     expect(blocked.error).toContain('Local-only');
+  });
+
+  test('a separate speech endpoint gets the audio, no shared key, and its own locality', () => {
+    const shared = { customBaseUrl: 'https://gateway.example/v1', customSpeechBaseUrl: '' };
+    const split = { customBaseUrl: 'https://gateway.example/v1', customSpeechBaseUrl: 'http://127.0.0.1:18114/v1' };
+    expect(speechEndpoint(shared, 'secret')).toEqual({ customBaseUrl: 'https://gateway.example/v1', customApiKey: 'secret' });
+    expect(speechEndpoint(split, 'secret')).toEqual({ customBaseUrl: 'http://127.0.0.1:18114/v1' });
+    expect(isLocalProvider(split, 'custom')).toBe(false);
+    expect(isLocalProvider(split, 'custom', 'speech')).toBe(true);
+    expect(isLocalProvider(shared, 'custom', 'speech')).toBe(false);
+    expect(() => assertPrivacy({ privacyMode: 'local-only', ...split }, 'custom', 'speech')).not.toThrow();
+    expect(() => assertPrivacy({ privacyMode: 'local-only', ...split }, 'custom')).toThrow();
   });
 });
