@@ -40,7 +40,7 @@ import { createKnowledgeApi } from './api/knowledge';
 import { RecordingCollections } from './knowledge/collections';
 import { KnowledgeIndex } from './knowledge/retrieval';
 import { KnowledgeSuggestions } from './knowledge/suggestions';
-import { aiConfigSchema, readAiConfig, readSettings, assertPrivacy } from './ai/config';
+import { aiConfigSchema, readAiConfig, readSettings, assertPrivacy, speechEndpoint } from './ai/config';
 import { effectiveTranscription } from './ai/transcription-profiles';
 import { startAutomation } from './automation';
 import { emitAutomationEvent } from './automation/hooks';
@@ -83,7 +83,7 @@ jobQueue.register('process-recording', async (data: any, job) => {
   // The profile is resolved when the job runs, so provenance records exactly what was sent.
   const { config, options, profile, ignored } = effectiveTranscription(sqlite, aiConfigSchema.parse(data.config));
   const currentConfig = readAiConfig(sqlite);
-  assertPrivacy(currentConfig, config.transcriptionEngine);
+  assertPrivacy(currentConfig, config.transcriptionEngine, 'speech');
   console.log(`[Job] Processing recording ${recordingId}`);
 
   await db.update(recordings).set({ status: 'transcribing' }).where(eq(recordings.id, recordingId));
@@ -91,8 +91,8 @@ jobQueue.register('process-recording', async (data: any, job) => {
   const settings = readSettings(sqlite);
   const primary = config.transcriptionEngine;
   const router = new TranscriptionRouter(
-    { primary, fallback: config.transcriptionFallback, localOnly: currentConfig.privacyMode === 'local-only' || config.privacyMode === 'local-only', beforeAttempt: provider => assertPrivacy(readAiConfig(sqlite), provider) },
-    { mistralApiKey: settings.mistralApiKey, deepgramApiKey: settings.deepgramApiKey, openaiApiKey: settings.openaiApiKey, assemblyaiApiKey: settings.assemblyaiApiKey, customApiKey: settings.customApiKey, customBaseUrl: config.customBaseUrl || currentConfig.customBaseUrl },
+    { primary, fallback: config.transcriptionFallback, localOnly: currentConfig.privacyMode === 'local-only' || config.privacyMode === 'local-only', beforeAttempt: provider => assertPrivacy(readAiConfig(sqlite), provider, 'speech') },
+    { mistralApiKey: settings.mistralApiKey, deepgramApiKey: settings.deepgramApiKey, openaiApiKey: settings.openaiApiKey, assemblyaiApiKey: settings.assemblyaiApiKey, ...speechEndpoint(config.customBaseUrl ? config : currentConfig, settings.customApiKey) },
   );
   const startedAt = new Date().toISOString();
   // Cost gate, spend ledger and long-audio chunking (AI-08, AI-10) live in the runner.

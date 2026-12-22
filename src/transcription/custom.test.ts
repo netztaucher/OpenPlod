@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { CustomSpeechEngine } from './custom';
 import { TranscriptionRouter } from './router';
+import { assertPrivacy, isLocalProvider, speechEndpoint } from '../ai/config';
 
 describe('CustomSpeechEngine (OpenAI-compatible transcription)', () => {
   test('transcribes audio with verbose_json and preserves segment timestamps', async () => {
@@ -52,6 +53,28 @@ describe('CustomSpeechEngine (OpenAI-compatible transcription)', () => {
     expect(result.segments[1].speaker).toBe(1);
   });
 
+  test('keeps a name the server resolved and numbers only generic labels', async () => {
+    let seenTimeout: unknown = 'unset';
+    const fetcher: typeof fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      seenTimeout = (init as { timeout?: unknown }).timeout;
+      return new Response(JSON.stringify({
+        segments: [
+          { start: 0, end: 1, text: 'Guten Tag.', speaker: 'Toni Henkel' },
+          { start: 1, end: 2, text: 'Hallo.', speaker: 'Sprecher 1' },
+          { start: 2, end: 3, text: 'Ja.', speaker: 'SPEAKER_02' },
+          { start: 3, end: 4, text: 'Gut.', speaker: 'Toni Henkel' },
+        ],
+      }), { status: 200 });
+    }) as typeof fetch;
+
+    const engine = new CustomSpeechEngine('http://127.0.0.1:18114/v1', '', fetcher);
+    const result = await engine.transcribeBuffer(Buffer.from('fake-wav'), 'audio/wav', { model: 'large-v3-sprecher', diarize: true });
+    expect(result.success).toBe(true);
+    expect(result.speakerCount).toBe(3);
+    expect(result.segments.map(s => s.speaker)).toEqual(['Toni Henkel', 'Sprecher 1', 2, 'Toni Henkel']);
+    expect(seenTimeout).toBe(false);
+  });
+
   test('returns an explicit error when diarize is enabled but model omits speaker labels', async () => {
     const fetcher = (async () => new Response(JSON.stringify({
       text: 'No speakers here.',
@@ -72,5 +95,17 @@ describe('CustomSpeechEngine (OpenAI-compatible transcription)', () => {
     const blocked = await remoteRouter.transcribeBuffer(Buffer.from('wav'), 'audio/wav', { model: 'whisper-1' });
     expect(blocked.success).toBe(false);
     expect(blocked.error).toContain('Local-only');
+  });
+
+  test('a separate speech endpoint gets the audio, no shared key, and its own locality', () => {
+    const shared = { customBaseUrl: 'https://gateway.example/v1', customSpeechBaseUrl: '' };
+    const split = { customBaseUrl: 'https://gateway.example/v1', customSpeechBaseUrl: 'http://127.0.0.1:18114/v1' };
+    expect(speechEndpoint(shared, 'secret')).toEqual({ customBaseUrl: 'https://gateway.example/v1', customApiKey: 'secret' });
+    expect(speechEndpoint(split, 'secret')).toEqual({ customBaseUrl: 'http://127.0.0.1:18114/v1' });
+    expect(isLocalProvider(split, 'custom')).toBe(false);
+    expect(isLocalProvider(split, 'custom', 'speech')).toBe(true);
+    expect(isLocalProvider(shared, 'custom', 'speech')).toBe(false);
+    expect(() => assertPrivacy({ privacyMode: 'local-only', ...split }, 'custom', 'speech')).not.toThrow();
+    expect(() => assertPrivacy({ privacyMode: 'local-only', ...split }, 'custom')).toThrow();
   });
 });

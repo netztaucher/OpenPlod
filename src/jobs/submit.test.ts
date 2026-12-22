@@ -29,6 +29,16 @@ test('an Idempotency-Key returns the same job on retry and rejects a different r
   expect(queue.getAllJobs()).toHaveLength(2);
 });
 
+test('a custom speech endpoint on loopback is local and needs no cloud consent', () => {
+  const recording = addRecording(database);
+  const set = (value: object) => database.query("INSERT OR REPLACE INTO user_settings(key,value) VALUES('aiConfig',?)").run(JSON.stringify(value));
+  const custom = { transcriptionEngine: 'custom', transcriptionModel: 'large-v3-sprecher', customBaseUrl: 'https://gateway.example/v1' };
+  set(custom);
+  expect(planTranscription(database, recording.id).plan).toMatchObject({ provider: 'custom', local: false, requiresCloudConsent: true });
+  set({ ...custom, customSpeechBaseUrl: 'http://127.0.0.1:18114/v1' });
+  expect(planTranscription(database, recording.id).plan).toMatchObject({ provider: 'custom', local: true, requiresCloudConsent: false });
+});
+
 test('plans report cloud providers and reject non-transcription overrides and Trash', () => {
   const recording = addRecording(database);
   cloud();

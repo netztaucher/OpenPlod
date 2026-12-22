@@ -15,6 +15,15 @@ const segmentSchema = z.object({
   speaker: z.union([z.string(), z.number()]).optional().nullable(),
 }).refine(s => s.end >= s.start);
 
+/**
+ * A label a diarization model makes up ("SPEAKER_00", "spk1", "A", "2"). Any other label is a
+ * name the server resolved itself, e.g. from a voice profile, and is kept as written.
+ */
+const GENERIC_SPEAKER = /^(?:(?:speaker|spk|s)[ _-]?\d+|\d+|[a-z])$/i;
+/** A loopback server computes on this machine and may need hours for a long recording. */
+const LOOPBACK_TIMEOUT_MS = 6 * 60 * 60 * 1000;
+const REMOTE_TIMEOUT_MS = 300000;
+
 const responseSchema = z.object({
   text: z.string().optional(),
   segments: z.array(segmentSchema).optional(),
@@ -29,6 +38,8 @@ const responseSchema = z.object({
  * Supports loopback local servers (even in local-only mode) and HTTPS remote endpoints.
  * When speaker labels (`diarize`) are requested, sends `response_format=diarized_json`
  * and fails explicitly if the server returns segments without speaker identities.
+ * Generic labels become speaker numbers; a real name returned by the server is kept as the
+ * speaker label. A loopback endpoint gets a long time limit, a remote one five minutes.
  */
 export class CustomSpeechEngine implements TranscriptionEngine {
   readonly name = 'custom';
@@ -81,7 +92,7 @@ export class CustomSpeechEngine implements TranscriptionEngine {
 
     const headers: Record<string, string> = {};
     if (this.key?.trim()) headers.Authorization = `Bearer ${this.key.trim()}`;
-    const signal = AbortSignal.any([AbortSignal.timeout(300000), ...(options.signal ? [options.signal] : [])]);
+    const signal = AbortSignal.any([AbortSignal.timeout(endpoint.loopback ? LOOPBACK_TIMEOUT_MS : REMOTE_TIMEOUT_MS), ...(options.signal ? [options.signal] : [])]);
     try {
       signal.throwIfAborted();
       options.onCheckpoint?.({ phase: 'submitting' });
@@ -91,6 +102,8 @@ export class CustomSpeechEngine implements TranscriptionEngine {
         headers,
         body: form,
         signal,
+        // Bun ends a fetch after five minutes by default; the signal above is the limit here.
+        ...({ timeout: false } as object),
       });
       if (!response.ok) {
         return transcriptionFailure(
@@ -107,10 +120,10 @@ export class CustomSpeechEngine implements TranscriptionEngine {
       const speakerIndex = new Map<string, number>();
       const segments = rawSegments.map(s => {
         const rawSpeaker = s.speaker !== undefined && s.speaker !== null ? String(s.speaker).trim() : '';
-        let speaker: number | undefined;
+        let speaker: number | string | undefined;
         if (rawSpeaker !== '') {
           if (!speakerIndex.has(rawSpeaker)) speakerIndex.set(rawSpeaker, speakerIndex.size);
-          speaker = speakerIndex.get(rawSpeaker);
+          speaker = GENERIC_SPEAKER.test(rawSpeaker) ? speakerIndex.get(rawSpeaker) : rawSpeaker.slice(0, 80);
         }
         return {
           start: s.start,

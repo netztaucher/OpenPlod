@@ -57,16 +57,16 @@ export function createAiSettingsApi(database: Database, fetcher: typeof fetch = 
   });
   app.put('/', async c => {
     const input = aiSettingsInput.safeParse(await c.req.json().catch(() => null));
-    if (!input.success) return c.json({ success: false, error: input.error.issues.some(issue => issue.path[0] === 'customBaseUrl') ? 'Custom endpoints must use HTTPS (or loopback HTTP) without credentials, query or fragment.' : 'Invalid AI settings.' }, 400);
+    if (!input.success) return c.json({ success: false, error: input.error.issues.some(issue => ['customBaseUrl', 'customSpeechBaseUrl'].includes(String(issue.path[0]))) ? 'Custom endpoints must use HTTPS (or loopback HTTP) without credentials, query or fragment.' : 'Invalid AI settings.' }, 400);
     const { credentials, ...config } = input.data;
     try {
-      assertPrivacy(config, config.transcriptionEngine);
-      for (const provider of config.transcriptionFallback) assertPrivacy(config, provider);
+      assertPrivacy(config, config.transcriptionEngine, 'speech');
+      for (const provider of config.transcriptionFallback) assertPrivacy(config, provider, 'speech');
       for (const task of ['analysis', 'document', 'chat'] as const) {
         assertPrivacy(config, config[`${task}Provider`]);
         for (const entry of config[`${task}Fallback`]) assertPrivacy(config, entry.provider);
       }
-      assertPrivacy(config, validateEffective(database, config).config.transcriptionEngine);
+      assertPrivacy(config, validateEffective(database, config).config.transcriptionEngine, 'speech');
     } catch (error) { return c.json({ success: false, error: (error as Error).message }, 400); }
     database.transaction(() => {
       const put = database.query("INSERT INTO user_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=datetime('now')");

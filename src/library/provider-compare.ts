@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite';
-import { aiConfigSchema, assertPrivacy, readAiConfig, readSettings, speechProviders, type AiConfig, type SpeechProvider } from '../ai/config';
+import { aiConfigSchema, assertPrivacy, speechEndpoint, readAiConfig, readSettings, speechProviders, type AiConfig, type SpeechProvider } from '../ai/config';
 import { speechCapabilities, validateSpeechOptions } from '../ai/capabilities';
 import type { Job, JobContext, JobQueue } from '../jobs/queue';
 import { TranscriptionRouter } from '../transcription/router';
@@ -70,7 +70,7 @@ export function prepareComparison(database: Database, recordingId: string, input
   }
   if (!available[engine]) throw new ComparisonError(400, `${speechCapabilities[engine].label} is not configured.`);
   const base = readAiConfig(database);
-  try { assertPrivacy(base, engine); } catch (error) { throw new ComparisonError(400, (error as Error).message); }
+  try { assertPrivacy(base, engine, 'speech'); } catch (error) { throw new ComparisonError(400, (error as Error).message); }
 
   const capabilities = speechCapabilities[engine];
   const model = typeof input.model === 'string' ? input.model.trim() : '';
@@ -129,8 +129,8 @@ export const routerTranscriber = (database: Database): ComparisonTranscriber => 
   const router = new TranscriptionRouter({
     primary: config.transcriptionEngine, fallback: [],
     localOnly: readAiConfig(database).privacyMode === 'local-only' || config.privacyMode === 'local-only',
-    beforeAttempt: provider => assertPrivacy(readAiConfig(database), provider),
-  }, { mistralApiKey: settings.mistralApiKey, deepgramApiKey: settings.deepgramApiKey, openaiApiKey: settings.openaiApiKey, assemblyaiApiKey: settings.assemblyaiApiKey, customApiKey: settings.customApiKey, customBaseUrl: config.customBaseUrl || readAiConfig(database).customBaseUrl });
+    beforeAttempt: provider => assertPrivacy(readAiConfig(database), provider, 'speech'),
+  }, { mistralApiKey: settings.mistralApiKey, deepgramApiKey: settings.deepgramApiKey, openaiApiKey: settings.openaiApiKey, assemblyaiApiKey: settings.assemblyaiApiKey, ...speechEndpoint(config.customBaseUrl ? config : readAiConfig(database), settings.customApiKey) });
   return router.transcribeFile(filePath, options);
 };
 
@@ -151,7 +151,7 @@ export async function runComparison(database: Database, raw: ComparisonJobData, 
   };
   unchanged();
   if (database.query('SELECT 1 FROM transcript_versions WHERE id = ?').get(job.id)) return;
-  assertPrivacy(readAiConfig(database), provider);
+  assertPrivacy(readAiConfig(database), provider, 'speech');
 
   const startedAt = new Date().toISOString();
   const options = optionsFor(config);
