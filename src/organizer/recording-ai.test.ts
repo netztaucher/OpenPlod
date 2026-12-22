@@ -33,6 +33,20 @@ test('rejects unknown and invented citations and does not persist answers', asyn
     await expect(ai.ask(request, async () => {})).rejects.toThrow('citation'); expect(ai.history(request.conversationId)).toEqual([]);
   }
 });
+test('drops only the citation that does not match and saves the rest of the answer', async () => {
+  const answer = (text: string, citations: Array<{ sourceId: string; quote: string }>) => Response.json({ model: 'test-provider', choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ answer: text, citations }) } }], usage: { prompt_tokens: 8, completion_tokens: 4 } });
+  const good = { sourceId: 'S1', quote: 'Keep the original audio.' };
+  // A paraphrased quote next to an exact one, an unknown source, and a reference without a citation.
+  const mixed = create(async () => answer('Keep the audio. [S1] Invented. [S99] Uncited. [S42]', [good, { sourceId: 'S1', quote: 'Always keep all the audio' }, { sourceId: 'S99', quote: 'Keep the original audio.' }]));
+  const request = input(), result = await mixed.ask(request, async () => {});
+  expect(result.answer).toBe('Keep the audio. [S1] Invented. Uncited.');
+  expect(result.citations).toEqual([good]);
+  expect(mixed.history(request.conversationId)).toHaveLength(1);
+  // References without any citation still have no evidence.
+  const bare = create(async () => answer('Keep the audio. [S1]', [])), refused = input();
+  await expect(bare.ask(refused, async () => {})).rejects.toThrow('inconsistent source references');
+  expect(bare.history(refused.conversationId)).toEqual([]);
+});
 test('grouped references normalize without fabricating missing sources', () => {
   expect(normalizeSourceReferences('Evidence [S1, S2]. [S3]')).toBe('Evidence [S1] [S2]. [S3]');
   expect(normalizeSourceReferences('[not a source]')).toBe('[not a source]');
