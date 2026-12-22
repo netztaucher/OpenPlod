@@ -52,6 +52,28 @@ describe('CustomSpeechEngine (OpenAI-compatible transcription)', () => {
     expect(result.segments[1].speaker).toBe(1);
   });
 
+  test('keeps a name the server resolved and numbers only generic labels', async () => {
+    let seenTimeout: unknown = 'unset';
+    const fetcher: typeof fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      seenTimeout = (init as { timeout?: unknown }).timeout;
+      return new Response(JSON.stringify({
+        segments: [
+          { start: 0, end: 1, text: 'Guten Tag.', speaker: 'Toni Henkel' },
+          { start: 1, end: 2, text: 'Hallo.', speaker: 'Sprecher 1' },
+          { start: 2, end: 3, text: 'Ja.', speaker: 'SPEAKER_02' },
+          { start: 3, end: 4, text: 'Gut.', speaker: 'Toni Henkel' },
+        ],
+      }), { status: 200 });
+    }) as typeof fetch;
+
+    const engine = new CustomSpeechEngine('http://127.0.0.1:18114/v1', '', fetcher);
+    const result = await engine.transcribeBuffer(Buffer.from('fake-wav'), 'audio/wav', { model: 'large-v3-sprecher', diarize: true });
+    expect(result.success).toBe(true);
+    expect(result.speakerCount).toBe(3);
+    expect(result.segments.map(s => s.speaker)).toEqual(['Toni Henkel', 'Sprecher 1', 2, 'Toni Henkel']);
+    expect(seenTimeout).toBe(false);
+  });
+
   test('returns an explicit error when diarize is enabled but model omits speaker labels', async () => {
     const fetcher = (async () => new Response(JSON.stringify({
       text: 'No speakers here.',

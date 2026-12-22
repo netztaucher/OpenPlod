@@ -13,7 +13,8 @@ export interface TranscriptSegment {
   start: number;
   end: number;
   text: string;
-  speaker?: number;
+  /** A speaker number, or the name a provider resolved itself (custom endpoint with voice profiles). */
+  speaker?: number | string;
   confidence: number | null;
   /**
    * Per-word timings, when the provider genuinely returned them. Absent is
