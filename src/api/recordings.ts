@@ -21,6 +21,7 @@ import { StructureStore, StructureStoreError } from '../library/structure-store'
 import { transcriptPdf } from '../library/transcript-pdf';
 import type { TranscriptStructure } from '../library/transcript-ai';
 import { createCustomAction, customActionInput, deleteCustomAction, listCustomActions, runCustomAction, updateCustomAction } from '../library/custom-actions';
+import { mergeRecordings } from '../library/merge-recordings';
 import { BatchManager, summarize } from '../library/batch';
 import { assertFolder, documentBatchOptionsSchema, documentBatchRunner, documentCandidates, estimateDocumentBatch, type DocumentBatchOptions } from '../library/batch-documents';
 import { DocumentGenerationService } from '../organizer/generation';
@@ -48,12 +49,34 @@ import { forwardRecording } from '../library/forwarding';
 import { queueRecordingProcessing } from '../library/processing';
 import { JobSubmitError, submitTranscription } from '../jobs/submit';
 import { RecordingCollections } from '../knowledge/collections';
+import { syncPlaudHardwareMarkers } from '../sync/plaud-ogg-markers';
+import { getOrComputeWaveformPeaks } from '../library/waveform-peaks';
 
 const app = new Hono();
 let bookmarkStore: RecordingBookmarks | undefined;
 const bookmarks = () => bookmarkStore ??= new RecordingBookmarks(sqlite);
-app.get('/:id/bookmarks', c => { try { return c.json({ success: true, data: bookmarks().list(c.req.param('id')) }); } catch (e) { return c.json({ success: false, error: 'Recording bookmarks unavailable.' }, 404); } });
+app.get('/:id/peaks', async c => {
+  const id = c.req.param('id');
+  if (!z.string().uuid().safeParse(id).success) {
+    return c.json({ success: false, error: 'Invalid recording ID.' }, 400);
+  }
+  const data = await getOrComputeWaveformPeaks(sqlite, id);
+  if (!data) {
+    return c.json({ success: false, error: 'Waveform peaks unavailable.' }, 404);
+  }
+  return c.json({ success: true, data });
+});
+app.get('/:id/bookmarks', c => {
+  try {
+    const id = c.req.param('id');
+    try { syncPlaudHardwareMarkers(sqlite, bookmarks(), id); } catch { /* marker scan is best-effort */ }
+    return c.json({ success: true, data: bookmarks().list(id) });
+  } catch {
+    return c.json({ success: false, error: 'Recording bookmarks unavailable.' }, 404);
+  }
+});
 app.post('/:id/bookmarks', async c => { try { return c.json({ success: true, data: bookmarks().add(c.req.param('id'), await c.req.json()) }); } catch (e) { return c.json({ success: false, error: (e as Error).message }, 400); } });
+app.patch('/:id/bookmarks/:bookmarkId', async c => { try { return c.json({ success: true, data: bookmarks().rename(c.req.param('id'), c.req.param('bookmarkId'), await c.req.json()) }); } catch (e) { return c.json({ success: false, error: (e as Error).message }, 400); } });
 app.delete('/:id/bookmarks/:bookmarkId', c => { try { return c.json({ success: true, data: bookmarks().remove(c.req.param('id'), c.req.param('bookmarkId')) }); } catch { return c.json({ success: false, error: 'Bookmark unavailable.' }, 404); } });
 
 // ============================================
@@ -78,8 +101,17 @@ app.get('/', async (c) => {
     if (type) conditions.push(eq(recordings.recordingType, type));
     if (search) conditions.push(like(recordings.originalFilename, `%${search}%`));
     conditions.push(eq(recordings.retentionState, retention));
-    // KB-01: recordings in one collection.
-    if (collection) conditions.push(sql`${recordings.id} IN (SELECT recording_id FROM recording_collection_items WHERE collection_id = ${collection})`);
+    // KB-01: recordings in one collection (including its subfolders).
+    if (collection) {
+      conditions.push(sql`${recordings.id} IN (
+        WITH RECURSIVE tree(id) AS (
+          SELECT ${collection}
+          UNION ALL
+          SELECT c.id FROM recording_collections c JOIN tree t ON c.parent_id = t.id
+        )
+        SELECT recording_id FROM recording_collection_items WHERE collection_id IN (SELECT id FROM tree)
+      )`);
+    }
 
     const where = conditions.length > 0 ? and(...conditions) : undefined;
 
@@ -175,6 +207,25 @@ app.post('/import', async c => {
     }
   }
   return c.json({ success: true, data: imported }, 201);
+});
+
+const mergeSchema = z.object({
+  recordingIds: z.array(z.string().uuid()).min(2).max(20),
+  title: z.string().trim().max(180).optional(),
+}).strict();
+
+app.post('/merge', async c => {
+  const parsed = mergeSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ success: false, error: 'Select between 2 and 20 recordings to merge.' }, 400);
+  }
+  try {
+    const result = await mergeRecordings(parsed.data);
+    return c.json({ success: true, data: result }, 201);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Could not merge recordings.';
+    return c.json({ success: false, error: message }, /not found|Only active|Select at least|missing/i.test(message) ? 400 : 500);
+  }
 });
 
 app.patch('/:id', async c => {
@@ -1035,7 +1086,8 @@ app.post('/:id/analyze', async (c) => {
   try {
     const { recordingAnalyzer } = await import('../analysis/analyzer');
     const cached = sqlite.query("SELECT t.summary FROM transcripts t JOIN recordings r ON r.id=t.recording_id WHERE t.recording_id=? AND r.retention_state='active' AND t.summary IS NOT NULL AND t.analyzed_at IS NOT NULL").get(id);
-    if (cached) return c.json({ success: true, data: await recordingAnalyzer.analyze(id) });
+    // `?force=true` analyzes again and replaces the saved summary; earlier results stay in the analysis history.
+    if (cached && c.req.query('force') !== 'true') return c.json({ success: true, data: await recordingAnalyzer.analyze(id) });
     if (!sqlite.query("SELECT 1 FROM transcripts t JOIN recordings r ON r.id=t.recording_id WHERE t.recording_id=? AND r.retention_state='active'").get(id))
       return c.json({ success: false, error: 'Active transcript not found.' }, 404);
     const job = await jobQueue.add('analyze-recording', { recordingId: id, provider: readAiConfig(sqlite).analysisProvider }, 5);

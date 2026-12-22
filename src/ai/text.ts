@@ -58,7 +58,9 @@ export const approximateTokens = (text: string) => Math.ceil(Buffer.byteLength(t
  * A cancelled request never falls back. A local context overflow only falls back
  * to other local providers, so a long transcript never silently reaches a cloud.
  */
-export async function completeText(selection: TextSelection, messages: TextMessage[], options: { signal?: AbortSignal; timeoutMs?: number; maxTokens?: number; json?: boolean } = {}, fetcher: Fetcher = fetch): Promise<TextResult> {
+/** A JSON Schema the answer must follow. Used by custom endpoints, which get no other JSON mode. */
+export type TextJsonSchema = { name: string; schema: Record<string, unknown> };
+export async function completeText(selection: TextSelection, messages: TextMessage[], options: { signal?: AbortSignal; timeoutMs?: number; maxTokens?: number; json?: boolean; jsonSchema?: TextJsonSchema } = {}, fetcher: Fetcher = fetch): Promise<TextResult> {
   const chain = [selection, ...(selection.fallbacks ?? [])], attempts: TextAttempt[] = [];
   let contextLimited = false;
   for (const [index, candidate] of chain.entries()) {
@@ -83,7 +85,7 @@ export async function completeText(selection: TextSelection, messages: TextMessa
 }
 const isLocalSelection = (selection: TextSelection) => selection.provider === 'ollama' || (selection.provider === 'custom' && Boolean(selection.baseUrl && /^http:\/\/(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?(\/|$)/.test(selection.baseUrl)));
 
-async function completeOne(selection: TextSelection, messages: TextMessage[], options: { signal?: AbortSignal; timeoutMs?: number; maxTokens?: number; json?: boolean }, fetcher: Fetcher): Promise<TextResult> {
+async function completeOne(selection: TextSelection, messages: TextMessage[], options: { signal?: AbortSignal; timeoutMs?: number; maxTokens?: number; json?: boolean; jsonSchema?: TextJsonSchema }, fetcher: Fetcher): Promise<TextResult> {
   const { provider, model, apiKey } = selection;
   const signal = AbortSignal.any([AbortSignal.timeout(options.timeoutMs ?? 90000), ...(options.signal ? [options.signal] : [])]);
   signal.throwIfAborted();
@@ -113,10 +115,11 @@ async function completeOne(selection: TextSelection, messages: TextMessage[], op
       generationConfig: { temperature: 0.2, maxOutputTokens: maxTokens, ...(options.json ? { responseMimeType: 'application/json' } : {}) } };
   } else if (provider === 'custom') {
     if (!selection.baseUrl) throw new Error('The custom endpoint URL is not configured.');
-    // Compatibility is not assumed: no JSON mode is requested, and callers validate the output themselves.
+    // Compatibility is not assumed: `json` alone requests no JSON mode, and callers validate the output themselves.
+    // A caller-supplied schema is sent as `response_format: json_schema`; an endpoint that rejects it is asked again without.
     url = `${selection.baseUrl}/chat/completions`;
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-    body = { model, messages, temperature: 0.2, max_tokens: maxTokens };
+    body = { model, messages, temperature: 0.2, max_tokens: maxTokens, ...(options.jsonSchema ? { response_format: { type: 'json_schema', json_schema: options.jsonSchema } } : {}) };
   } else {
     url = provider === 'mistral' ? 'https://api.mistral.ai/v1/chat/completions' : 'https://api.openai.com/v1/chat/completions';
     headers.Authorization = `Bearer ${apiKey}`;
@@ -125,7 +128,11 @@ async function completeOne(selection: TextSelection, messages: TextMessage[], op
   try {
     signal.throwIfAborted();
     selection.beforeSend?.();
-    const response = await fetcher(url, { method: 'POST', redirect: 'error', headers, body: JSON.stringify(body), signal });
+    let response = await fetcher(url, { method: 'POST', redirect: 'error', headers, body: JSON.stringify(body), signal });
+    if (!response.ok && provider === 'custom' && options.jsonSchema && [400, 415, 422, 501].includes(response.status)) {
+      const { response_format: _unsupported, ...plain } = body as Record<string, unknown>;
+      response = await fetcher(url, { method: 'POST', redirect: 'error', headers, body: JSON.stringify(plain), signal });
+    }
     if (!response.ok) throw new TextProviderError(provider === 'mistral' && [401, 403].includes(response.status)
       ? `Mistral rejected the API key (HTTP ${response.status}). Check AI settings.`
       : `${label(provider)} request failed (HTTP ${response.status}). Check AI settings.`);

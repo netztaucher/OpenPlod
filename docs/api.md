@@ -328,7 +328,15 @@ Success is `201 { plan, replayed: false, job }`. **Idempotency:** an `Idempotenc
 
 `POST /api/recordings/:id/reprocess` uses the same submission path: its JSON body holds the `transcription*` overrides plus an optional `confirmCost`, it accepts the `Idempotency-Key` header, and it returns `{ message, data: { jobId, state, replayed } }` or the same error codes. It does not require `confirm` or `acceptCloudProvider`; the desktop dialog discloses the provider instead.
 
-**Analysis jobs.** `POST /api/recordings/:id/analyze` runs through the queue as an `analyze-recording` job (priority 5, `provider` = analysis provider), so it is listed and cancellable here. The request waits up to two minutes and then answers `202 { jobId, state }`. Auto-summary after transcription still runs inside the `process-recording` job.
+**Analysis jobs.** `POST /api/recordings/:id/analyze` runs through the queue as an `analyze-recording` job (priority 5, `provider` = analysis provider), so it is listed and cancellable here. The request waits up to two minutes and then answers `202 { jobId, state }`. A recording that already has a summary returns the saved one without a new job; `POST /api/recordings/:id/analyze?force=true` analyzes again and replaces it, and earlier results stay in the analysis history. Auto-summary after transcription still runs inside the `process-recording` job.
+
+**Language.** The summary, key points, participants, topics and task titles are written in the language spoken in the transcript; the prompt states this explicitly because local models otherwise answer in English.
+
+**Task evidence.** Every extracted task must quote the transcript verbatim in `context`. A task whose quote is not found in the transcript is dropped; the summary and the remaining tasks are saved. The response carries `droppedTasks` (a count, `0` when nothing was filtered) and repeats it as `provenance.droppedTasks`. An answer that is not valid JSON for the analysis schema is still rejected and nothing is saved; the error says why by structure only, for example `(not JSON: 3450 characters, starts with "{")` or `(schema: unrecognized_keys at summary [mood])`, never with answer or transcript text.
+
+**Long transcripts.** A transcript up to 100 KB is analyzed in one request. A longer one (up to 2000 KB) is split at line boundaries into parts of at most 60 KB; each part is analyzed on its own, then one more request merges the part summaries into a single summary. That merge request receives only the part summaries, not transcript text. Tasks from all parts are kept after the evidence check against the whole transcript. Nothing is truncated. `provenance.parts` reports the number of parts and `provenance.usage` is the sum over all requests. Above 2000 KB the request is refused before anything is sent.
+
+**Custom endpoints.** A custom OpenAI-compatible endpoint gets no generic JSON mode. For analysis the result schema is sent as `response_format: { type: "json_schema", json_schema: { name: "recording_analysis", schema } }`, so an endpoint that supports structured output (LM Studio, llama.cpp, a proxy in front of them) cannot return malformed JSON. An endpoint that rejects the field with HTTP 400, 415, 422 or 501 is asked once more without it.
 
 **Cancelling.** Cancel stops local work. The job error then says that a submitted provider request may still be billed. For an AssemblyAI job with a known remote id, OpenPlod also asks AssemblyAI to delete that transcript (best effort) and appends the outcome sentence to the job error. Acceptance of that request is not proof that billing stopped. No request is made in local-only mode or without a key; the error says so.
 
@@ -900,7 +908,7 @@ Unencrypted archives drop the provider keys that are encrypted at rest (Mistral,
 | POST | `/api/recordings/:id/transcript/translate/save` | `{ text, targetLanguage, sourceHash }`; stored as a `translation:<lang>` version, never promoted over the original |
 | GET/POST/PATCH/DELETE | `/api/recordings/custom-actions[/:actionId]` | Saved reusable AI instructions |
 | POST | `/api/recordings/:id/transcript/custom-actions/:actionId` | Run one against the current transcript; returns a preview only |
-| POST | `/api/recordings/:id/analyze` | Summary and tasks; see [Processing Jobs](#processing-jobs) |
+| POST | `/api/recordings/:id/analyze` | Summary and tasks; `?force=true` analyzes again; see [Processing Jobs](#processing-jobs) |
 | POST | `/api/recordings/:id/reprocess` | Transcribe again; see [Processing Jobs](#processing-jobs) and [Cost confirmation](#cost-confirmation) |
 | POST | `/api/recordings/:id/forward` | Forward to OpenWhistle (`202 { runId }`) when configured |
 | POST/GET | `/api/recordings/batch/estimate`, `/batch`, `/batch/:batchId`, `/batch/:batchId/cancel` | See [Batch transcription](#batch-transcription) and [Batch document generation](#batch-document-generation) |

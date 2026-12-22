@@ -29,15 +29,27 @@ import {
   ListTree,
   MessageSquare,
   Code,
+  Sparkles,
+  Plus,
+  Trash2,
+  ChevronDown,
 } from "@/components/icons";
 import { loadWaveform } from '@/lib/audio-loader';
 import { IconButton } from './ui/icon-button';
 import { PlaybackSpeedMenu } from './PlaybackSpeedMenu';
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Button } from "./ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { RecordingBookmarks } from "./RecordingBookmarks";
-import { SaveTranscriptDialog } from "./NoteDialogs";
-import { api, type Recording } from "@/lib/api";
+import {
+  BOOKMARKS_CHANGED,
+  notifyBookmarksChanged,
+  type RecordingBookmark,
+} from "@/lib/bookmarks";
+import { NoteDialog, SaveTranscriptDialog } from "./NoteDialogs";
+import { api, type CustomAction, type Recording } from "@/lib/api";
+import { aiSettingsApi } from "@/lib/ai-settings";
+import { askRecordings, type AiAnswer } from "@/lib/recording-ai";
 import { apiUrl, authenticatedHeaders, getRuntime } from "@/lib/runtime";
 import {
   exportDocument,
@@ -82,6 +94,56 @@ export function RecordingPreview({
   }, [recording?.segments]);
   const [audioError, setAudioError] = useState('');
   const [audioAttempt, setAudioAttempt] = useState(0);
+  const [bookmarks, setBookmarks] = useState<RecordingBookmark[]>([]);
+  const [aiAnswers, setAiAnswers] = useState<AiAnswer[]>([]);
+  const [aiStage, setAiStage] = useState("");
+  const [aiError, setAiError] = useState("");
+  const [aiConversationId] = useState(() => crypto.randomUUID());
+  const aiAbort = useRef<AbortController | null>(null);
+  const [customPrompts, setCustomPrompts] = useState<CustomAction[]>([]);
+  const [promptsOpen, setPromptsOpen] = useState(false);
+  const [promptName, setPromptName] = useState("");
+  const [promptInstruction, setPromptInstruction] = useState("");
+  const [promptBusy, setPromptBusy] = useState(false);
+  const [promptError, setPromptError] = useState("");
+  const [confirmPromptId, setConfirmPromptId] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    api.listCustomActions().then((rows) => {
+      if (active) setCustomPrompts(rows);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  const saveNewPrompt = async () => {
+    const name = promptName.trim();
+    const instruction = promptInstruction.trim();
+    if (!name || !instruction || promptBusy) return;
+    setPromptBusy(true);
+    setPromptError("");
+    try {
+      const created = await api.createCustomAction({ name, instruction });
+      setCustomPrompts((rows) => [...rows, created]);
+      setPromptName("");
+      setPromptInstruction("");
+    } catch (e) {
+      setPromptError(e instanceof Error ? e.message : t("Could not save prompt."));
+    } finally {
+      setPromptBusy(false);
+    }
+  };
+  const removePrompt = async (actionId: string) => {
+    setPromptBusy(true);
+    setPromptError("");
+    try {
+      await api.deleteCustomAction(actionId);
+      setCustomPrompts((rows) => rows.filter((row) => row.id !== actionId));
+      setConfirmPromptId(null);
+    } catch (e) {
+      setPromptError(e instanceof Error ? e.message : t("Could not delete prompt."));
+    } finally {
+      setPromptBusy(false);
+    }
+  };
   const notesRevision = useRef<number | null>(null);
   const notesBase = useRef("");
   const container = useRef<HTMLDivElement>(null),
@@ -107,17 +169,67 @@ export function RecordingPreview({
     };
   }, [id, metadataRefresh]);
   useEffect(() => {
+    const abort = new AbortController();
+    const loadBookmarks = () => {
+      fetch(apiUrl(`/recordings/${id}/bookmarks`), {
+        headers: authenticatedHeaders(),
+        signal: abort.signal,
+      })
+        .then(async (response) => {
+          const data = await response.json();
+          if (response.ok && Array.isArray(data.data)) {
+            setBookmarks(data.data);
+          }
+        })
+        .catch(() => {
+          // Waveform markers are best-effort; errors surface in the Chapters tab.
+        });
+    };
+    const onChanged = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          recordingId?: string;
+          rows?: RecordingBookmark[];
+        }>
+      ).detail;
+      if (detail?.recordingId && detail.recordingId !== id) return;
+      if (Array.isArray(detail?.rows)) setBookmarks(detail.rows);
+      else loadBookmarks();
+    };
+    setBookmarks([]);
+    loadBookmarks();
+    window.addEventListener(BOOKMARKS_CHANGED, onChanged);
+    return () => {
+      abort.abort();
+      window.removeEventListener(BOOKMARKS_CHANGED, onChanged);
+    };
+  }, [id, metadataRefresh]);
+  useEffect(() => {
     if (!container.current) return;
     let disposed = false,
       objectUrl = "";
     const abort = new AbortController();
     let player: WaveSurfer | undefined;
     const host = container.current;
-    void Promise.all([import("wavesurfer.js"), api.getAudioBlob(id, abort.signal)])
-      .then(async ([{ default: Wave }, blob]) => {
+    const fetchPeaks = fetch(apiUrl(`/recordings/${id}/peaks`), {
+      headers: authenticatedHeaders(),
+      signal: abort.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const payload = await res.json();
+        return payload?.data && Array.isArray(payload.data.peaks) && payload.data.peaks.length > 0
+          ? (payload.data as { peaks: number[]; duration: number })
+          : null;
+      })
+      .catch(() => null);
+
+    const blobPromise = api.getAudioBlob(id, abort.signal);
+    blobPromise.catch(() => {});
+
+    void Promise.all([import("wavesurfer.js"), fetchPeaks])
+      .then(async ([{ default: Wave }, peaksData]) => {
         if (disposed) return;
-        objectUrl = URL.createObjectURL(blob);
-        audioUrl.current = objectUrl;
         player = Wave.create({
           container: host,
           height: 64,
@@ -131,8 +243,12 @@ export function RecordingPreview({
           normalize: true,
           interact: true,
           dragToSeek: true,
+          ...(peaksData ? { peaks: [peaksData.peaks], duration: peaksData.duration } : {}),
         });
         wave.current = player;
+        if (peaksData?.duration) {
+          setDuration(peaksData.duration);
+        }
         // WaveSurfer fires timeupdate every animation frame; a quarter second is
         // enough resolution for the clock and segment highlight, and avoids
         // re-rendering the whole transcript ~60 times a second.
@@ -152,9 +268,20 @@ export function RecordingPreview({
         player.on("finish", () => {
           if (!disposed) setPlaying(false);
         });
-        await loadWaveform(player, blob, abort.signal);
+        const blob = await blobPromise;
+        if (disposed) return;
+        objectUrl = URL.createObjectURL(blob);
+        audioUrl.current = objectUrl;
+        await loadWaveform(
+          player,
+          blob,
+          abort.signal,
+          peaksData
+            ? { peaks: peaksData.peaks, duration: peaksData.duration }
+            : undefined,
+        );
         if (!disposed) {
-          setDuration(player.getDuration());
+          setDuration(player.getDuration() || peaksData?.duration || 0);
           setReady(true);
         }
       })
@@ -182,10 +309,63 @@ export function RecordingPreview({
   }, [ready, speed]);
   const retryAudio = () => { setAudioError(''); setReady(false); setPlaying(false); setTime(0); setAudioAttempt(value => value + 1); };
   const canDownloadAudio = !!recording && (!!audioUrl.current || getRuntime().mode !== 'browser');
-  const seek = (seconds: number) =>
-    wave.current?.setTime(Math.max(0, Math.min(duration, seconds)));
-  const ask = (prompt: string) =>
-    navigate(`/ai?${new URLSearchParams({ recording: id, question: prompt })}`);
+  const seek = (seconds: number, autoplay = false) => {
+    const maxDuration = duration || recording?.duration || 0;
+    const target = Math.max(0, maxDuration > 0 ? Math.min(maxDuration, seconds) : seconds);
+    wave.current?.setTime(target);
+    setTime(target);
+    if (autoplay && wave.current) {
+      void wave.current
+        .play()
+        .catch(() => setError(t("Playback could not start.")));
+    }
+  };
+  useEffect(() => () => aiAbort.current?.abort(), []);
+  const ask = async (prompt: string) => {
+    const trimmed = prompt.trim();
+    if (!trimmed || aiAbort.current) return;
+    setTab("AI Summary");
+    setAiError("");
+    setAiStage("context");
+    const controller = new AbortController();
+    aiAbort.current = controller;
+    try {
+      let expectedProvider = "";
+      try {
+        const settings = await aiSettingsApi.get();
+        expectedProvider = settings.chatProvider;
+      } catch {
+        /* server resolves default provider if settings fetch fails */
+      }
+      const answer = await askRecordings(
+        {
+          id: crypto.randomUUID(),
+          conversationId: aiConversationId,
+          question: trimmed,
+          recordingIds: [id],
+          consent: true,
+          expectedProvider,
+        },
+        (stage) => {
+          if (!controller.signal.aborted) setAiStage(stage);
+        },
+        controller.signal,
+      );
+      if (!controller.signal.aborted) {
+        setAiAnswers((rows) => [...rows, answer]);
+        setQuestion("");
+      }
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        setAiError(e instanceof Error ? e.message : t("AI request failed."));
+      }
+    } finally {
+      if (aiAbort.current === controller) {
+        aiAbort.current = null;
+        setAiStage("");
+      }
+    }
+  };
   const saveNotes = async () => {
     if (!recording) return;
     setBusy(true);
@@ -273,7 +453,14 @@ export function RecordingPreview({
           label: text.slice(0, 160),
         }),
       });
+      const data = await response.json();
       if (!response.ok) throw new Error(t("Could not save highlight."));
+      if (Array.isArray(data.data)) {
+        setBookmarks(data.data);
+        notifyBookmarksChanged(id, data.data);
+      } else {
+        notifyBookmarksChanged(id);
+      }
       setNotice(t("Highlight saved"));
     } catch (e) {
       setError((e as Error).message);
@@ -363,7 +550,49 @@ export function RecordingPreview({
           )}
         </Button>
         <div className="preview-wave">
-          <div ref={container} />
+          <div className="preview-wave-stage">
+            <div ref={container} />
+            {(duration || recording?.duration || 0) > 0 && bookmarks.length > 0 && (
+              <div className="preview-wave-markers" aria-label={t("Recording markers")}>
+                {bookmarks.map((marker) => {
+                  const total = duration || recording?.duration || 0;
+                  const pct = Math.min(100, Math.max(0, (marker.seconds / total) * 100));
+                  const isPlaud =
+                    marker.source === "plaud" ||
+                    marker.label.startsWith("Plaud · ") ||
+                    /^Plaud Highlight #\d+$/.test(marker.label);
+                  return (
+                    <Tooltip key={marker.id}>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          className={`wave-marker${isPlaud ? " is-plaud" : ""}`}
+                          style={{ left: `${pct}%` }}
+                          aria-label={t("Jump to {time}: {label}", {
+                            time: formatDuration(marker.seconds),
+                            label: marker.label,
+                          })}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            seek(marker.seconds, true);
+                          }}
+                        >
+                          <span className="wave-marker-head" />
+                          <span className="wave-marker-line" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent side="top" sideOffset={8} className="wave-marker-tooltip">
+                        <span className="wave-marker-tooltip-time">
+                          {formatDuration(marker.seconds)}
+                        </span>
+                        <span className="wave-marker-tooltip-label">{marker.label}</span>
+                      </TooltipContent>
+                    </Tooltip>
+                  );
+                })}
+              </div>
+            )}
+          </div>
           <div className="preview-times">
             <span>{formatDuration(time)}</span>
             <span>{formatDuration(duration || recording?.duration || 0)}</span>
@@ -541,25 +770,68 @@ export function RecordingPreview({
             </div>
           ))}
         {tab === "AI Summary" && (
-          <div className="markdown-document">
+          <div className="markdown-document preview-ai-panel">
+            {aiError && (
+              <p className="device-error" role="alert">
+                {aiError}
+              </p>
+            )}
+            {aiAnswers.map((answer) => (
+              <article key={answer.id} className="preview-ai-answer">
+                <div className="preview-ai-answer-head">
+                  <strong>{answer.question}</strong>
+                  <button
+                    type="button"
+                    className="preview-ai-copy"
+                    title={t("Copy answer")}
+                    aria-label={t("Copy answer")}
+                    onClick={() => {
+                      void navigator.clipboard
+                        .writeText(answer.answer)
+                        .then(() => setNotice(t("Copied")))
+                        .catch(() => setError(t("Clipboard unavailable.")));
+                    }}
+                  >
+                    <Copy />
+                  </button>
+                </div>
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  {answer.answer}
+                </ReactMarkdown>
+              </article>
+            ))}
+            {aiStage && (
+              <div className="preview-ai-progress" role="status">
+                <Loader2 className="animate-spin" />
+                <span>{t("Generating AI response...")}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => aiAbort.current?.abort()}
+                >
+                  {t("Cancel")}
+                </Button>
+              </div>
+            )}
             {recording?.summary ? (
               <ReactMarkdown remarkPlugins={[remarkGfm]}>
                 {recording.summary}
               </ReactMarkdown>
-            ) : (
+            ) : !aiAnswers.length && !aiStage ? (
               <div className="preview-empty">
                 <AlignLeft />
                 <p>{t("No saved summary yet.")}</p>
                 <Button
                   disabled={!recording?.transcriptText}
                   onClick={() =>
-                    ask(t("Summarize this recording with source citations."))
+                    void ask(t("Summarize this recording with source citations."))
                   }
                 >
                   <AlignLeft />{t("Summarize recording")}
                 </Button>
               </div>
-            )}
+            ) : null}
           </div>
         )}
         {tab === "Notes" && (
@@ -589,7 +861,11 @@ export function RecordingPreview({
           </div>
         )}
         {tab === "Chapters" && (
-          <RecordingBookmarks recordingId={id} currentTime={time} seek={seek} />
+          <RecordingBookmarks
+            recordingId={id}
+            currentTime={time}
+            seek={(seconds) => seek(seconds, true)}
+          />
         )}
         {tab === "Export" && (
           <div className="preview-exports">
@@ -639,28 +915,60 @@ export function RecordingPreview({
             type="submit"
             title={t("Ask AI")}
             aria-label={t("Ask AI")}
-            disabled={!question.trim() || !recording?.transcriptText}
+            disabled={!question.trim() || !recording?.transcriptText || !!aiStage}
           >
-            <ArrowUp />
+            {aiStage ? <Loader2 className="animate-spin" /> : <ArrowUp />}
           </button>
         </form>
         <div className="preview-ai-actions">
           <button
-            disabled={!recording?.transcriptText}
-            onClick={() => ask(t("Summarize this meeting with source citations."))}
+            disabled={!recording?.transcriptText || !!aiStage}
+            onClick={() => void ask(t("Summarize this meeting with source citations."))}
           >
             <AlignLeft />{t("Summary")}
           </button>
           <button
-            disabled={!recording?.transcriptText}
+            disabled={!recording?.transcriptText || !!aiStage}
             onClick={() =>
-              ask(
+              void ask(
                 t("Extract explicitly mentioned action items with source citations."),
               )
             }
           >
             <ListChecks />{t("Action items")}
           </button>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                disabled={!recording?.transcriptText || !!aiStage}
+              >
+                <Sparkles />{t("Prompts")}<ChevronDown />
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content className="action-menu" align="start" sideOffset={6}>
+                {customPrompts.length > 0 ? (
+                  customPrompts.map((item) => (
+                    <DropdownMenu.Item
+                      key={item.id}
+                      onSelect={() => void ask(item.instruction)}
+                    >
+                      <Sparkles />{item.name}
+                    </DropdownMenu.Item>
+                  ))
+                ) : (
+                  <DropdownMenu.Item disabled>
+                    {t("No custom prompts yet")}
+                  </DropdownMenu.Item>
+                )}
+                <DropdownMenu.Separator />
+                <DropdownMenu.Item onSelect={() => setPromptsOpen(true)}>
+                  <Plus />{t("Manage prompts")}
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
           {recording && (
             <SaveTranscriptDialog
               recordingId={id}
@@ -670,6 +978,92 @@ export function RecordingPreview({
             />
           )}
         </div>
+        {promptsOpen && (
+          <NoteDialog
+            title={t("Custom prompts")}
+            description={t("Save reusable AI prompt templates for any recording.")}
+            onClose={() => { setPromptsOpen(false); setConfirmPromptId(null); setPromptError(""); }}
+            busy={promptBusy}
+          >
+            <div className="space-y-4">
+              {promptError && <p className="note-error" role="alert">{promptError}</p>}
+              {customPrompts.length > 0 && (
+                <ul className="divide-y rounded-md border">
+                  {customPrompts.map((item) => (
+                    <li key={item.id} className="flex items-start justify-between gap-3 p-2.5 text-sm">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium truncate">{item.name}</p>
+                        <p className="text-xs text-muted-foreground line-clamp-2">{item.instruction}</p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={promptBusy || !recording?.transcriptText || !!aiStage}
+                          onClick={() => { setPromptsOpen(false); void ask(item.instruction); }}
+                        >
+                          {t("Run")}
+                        </Button>
+                        {confirmPromptId === item.id ? (
+                          <>
+                            <Button type="button" size="sm" variant="destructive" disabled={promptBusy} onClick={() => void removePrompt(item.id)}>
+                              {t("Confirm delete")}
+                            </Button>
+                            <Button type="button" size="sm" variant="ghost" disabled={promptBusy} onClick={() => setConfirmPromptId(null)}>
+                              {t("Cancel")}
+                            </Button>
+                          </>
+                        ) : (
+                          <Button type="button" size="sm" variant="ghost" disabled={promptBusy} aria-label={t("Delete")} onClick={() => setConfirmPromptId(item.id)}>
+                            <Trash2 />
+                          </Button>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void saveNewPrompt();
+                }}
+              >
+                <label>
+                  {t("Prompt name")}
+                  <input
+                    required
+                    maxLength={80}
+                    value={promptName}
+                    onChange={(e) => setPromptName(e.target.value)}
+                    placeholder={t("e.g. Executive summary, Client follow-up email")}
+                  />
+                </label>
+                <label>
+                  {t("Prompt instruction")}
+                  <textarea
+                    required
+                    rows={4}
+                    maxLength={4000}
+                    value={promptInstruction}
+                    onChange={(e) => setPromptInstruction(e.target.value)}
+                    placeholder={t("Describe how the AI should analyze or summarize the recording...")}
+                  />
+                </label>
+                <footer>
+                  <Button type="button" variant="ghost" disabled={promptBusy} onClick={() => setPromptsOpen(false)}>
+                    {t("Close")}
+                  </Button>
+                  <Button type="submit" disabled={promptBusy || !promptName.trim() || !promptInstruction.trim()}>
+                    {promptBusy ? <Loader2 className="animate-spin" /> : <Plus />}
+                    {t("Add prompt")}
+                  </Button>
+                </footer>
+              </form>
+            </div>
+          </NoteDialog>
+        )}
         {notice && (
           <p className="preview-notice" role="status">
             {notice}

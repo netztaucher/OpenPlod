@@ -148,6 +148,11 @@ Getting this identity is not yet an in-app flow; the verified test used the owne
 authorization. No identity, vendor secret, or SDK is distributed here. **Do not reset or rebind a
 device** to work around authorization errors.
 
+> **Consumer / EU account workaround:** If you don't have Plaud Partner API credentials, you can
+> automatically pull recordings from your regular Plaud account into OpenPlod's **Plaud Sync Folder**
+> using **[nt-plaud](https://github.com/netztaucher/nt-plaud)** (based on the official `@plaud-ai/cli`,
+> 0 Plaud transcription minutes consumed).
+
 ## Android Companion
 
 1. With the desktop app open on a trusted network, scan the pairing QR code from **Settings**.
