@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { aiConfigSchema, assertPrivacy, readAiConfig, type AiConfig } from '../ai/config';
+import { aiConfigSchema, assertPrivacy, isLocalProvider, readAiConfig, type AiConfig } from '../ai/config';
 import { speechCapabilities } from '../ai/capabilities';
 import { validateEffective } from '../ai/transcription-profiles';
 import { estimateRecordings } from '../ai/spending';
@@ -53,7 +53,8 @@ export function planTranscription(database: Database, recordingId: string, reque
     const known = error instanceof Error && /profile|does not (support|accept)|Unsupported|Local-only/.test(error.message);
     return fail(400, 'invalid_options', known ? (error as Error).message : 'Invalid or privacy-blocked transcription options.');
   }
-  const local = speechCapabilities[engine].local;
+  // A custom endpoint on loopback keeps the audio on this computer and needs no cloud consent.
+  const local = speechCapabilities[engine].local || isLocalProvider(config, engine, 'speech');
   return { config, filePath: recording!.filePath, plan: { recordingId, provider: engine, model, profile, local, requiresCloudConsent: !local } };
 }
 
