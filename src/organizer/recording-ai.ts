@@ -407,28 +407,24 @@ export class RecordingAi {
       const answer = z.object({ answer: z.string().trim().min(1).max(40000), citations: z.array(z.object({ sourceId: z.string(), quote: z.string().min(1).max(4000) })).max(100) }).parse(raw);
       answer.answer = normalizeSourceReferences(answer.answer);
       await step('citations');
-      if (needsChunking) {
-        // In chunked map-reduce mode, keep every verified citation and drop any slightly paraphrased
-        // or dangling references instead of discarding a completed multi-chunk synthesis.
-        const validCitations: Array<{ sourceId: string; quote: string }> = [];
-        for (const citation of answer.citations) {
-          const source = sources.find(s => s.id === citation.sourceId);
-          const exact = source ? resolveExactQuote(source.text, citation.quote) : null;
-          if (exact) validCitations.push({ sourceId: citation.sourceId, quote: exact });
-        }
-        const validIds = new Set(validCitations.map(c => c.sourceId));
-        answer.answer = answer.answer.replace(/\s*\[(S\d+)\]/g, (full, ref: string) => (validIds.has(ref) ? full : ''));
-        const remainingRefs = new Set([...answer.answer.matchAll(/\[(S\d+)\]/g)].map(m => m[1]));
-        answer.citations = validCitations.filter(c => remainingRefs.has(c.sourceId));
-      } else {
-        for (const citation of answer.citations) {
-          const source = sources.find(s => s.id === citation.sourceId);
-          const exact = source ? resolveExactQuote(source.text, citation.quote) : null;
-          if (!exact) return failure(503, 'invalid_citation', 'AI returned a citation that does not match the transcript. Answer not saved.');
-          citation.quote = exact;
-        }
-        const refs = [...answer.answer.matchAll(/\[(S\d+)\]/g)].map(m => m[1]);
-        if (refs.some(ref => !answer.citations.some(c => c.sourceId === ref)) || answer.citations.some(c => !refs.includes(c.sourceId))) failure(503, 'invalid_reference', 'AI returned inconsistent source references. Answer not saved.');
+      // Keep every verified citation and drop paraphrased or dangling references, instead of
+      // discarding a completed answer. A quote that is not in the transcript is never saved.
+      const validCitations: Array<{ sourceId: string; quote: string }> = [];
+      for (const citation of answer.citations) {
+        const source = sources.find(s => s.id === citation.sourceId);
+        const exact = source ? resolveExactQuote(source.text, citation.quote) : null;
+        if (exact) validCitations.push({ sourceId: citation.sourceId, quote: exact });
+      }
+      const validIds = new Set(validCitations.map(c => c.sourceId));
+      const claimedReference = /\[S\d+\]/.test(answer.answer);
+      const claimedCitation = answer.citations.length > 0;
+      answer.answer = answer.answer.replace(/\s*\[(S\d+)\]/g, (full, ref: string) => (validIds.has(ref) ? full : ''));
+      const remainingRefs = new Set([...answer.answer.matchAll(/\[(S\d+)\]/g)].map(m => m[1]));
+      answer.citations = validCitations.filter(c => remainingRefs.has(c.sourceId));
+      // A single-pass answer that claims evidence but has none left is still refused.
+      if (!needsChunking && !answer.citations.length) {
+        if (claimedCitation && !validCitations.length) failure(503, 'invalid_citation', 'AI returned a citation that does not match the transcript. Answer not saved.');
+        if (claimedCitation || claimedReference) failure(503, 'invalid_reference', 'AI returned inconsistent source references. Answer not saved.');
       }
       this.active(sentRecordingIds); signal?.throwIfAborted();
       await step('saved');

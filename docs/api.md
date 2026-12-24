@@ -241,6 +241,8 @@ Saved chat conversations live under `/api/ai`, outside the versioned `/api/v1` c
 
 `question` is the latest question asked. Asking a follow-up question in an archived conversation returns it to the main list.
 
+Every saved citation quotes its source exactly. `POST /api/ai/ask` drops a citation that does not match the transcript, together with its `[S…]` reference, and saves the rest of the answer. If the model cited sources and none can be verified, the answer is not saved and the request fails with `503 invalid_citation` or `invalid_reference`; only an answer combined from several sections of a very long transcript is saved without citations.
+
 `POST /api/ai/ask` accepts an empty `recordingIds`: up to 16 passages are then retrieved across the vault with hybrid search (Trash excluded) and only those are sent. Pinned recordings are always included in full, and the project note is sent as `projectContext`, marked as untrusted background that can never be cited. Answers carry `retrieval: { mode, pinnedRecordingIds, sentRecordingIds, usedRecordingIds, contextNote, embeddingModel }`, sources carry `via`, `end`, `segmentStart`/`segmentEnd`, and `matchedBy`, and `followUps` holds up to three suggested questions that the app shows but never sends by itself. Conversations whose sources are in Trash are not listed or exported.
 
 ## Recording Collections

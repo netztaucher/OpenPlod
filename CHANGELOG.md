@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **One inexact quote no longer discards the whole AI chat answer.** Small local models often
+  paraphrase a quote. The app now drops that citation and its reference and saves the rest, as it
+  already did for very long transcripts. An answer with no verifiable citation left is still refused.
 - **Sidebar recording count stayed at its value from app start.** It refreshed only after an
   import from the app's own Plaud dialog, so recordings from the sync folder, uploads and Trash
   changes were missing. It now also refreshes on navigation and when the window regains focus.
